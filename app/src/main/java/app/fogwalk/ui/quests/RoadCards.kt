@@ -145,7 +145,7 @@ fun PalCard(data: GameData, go: Go) {
                     style = UType.Button.copy(color = U.c.onAccent),
                     modifier = Modifier.clip(CircleShape).background(U.c.accent).clickable {
                         val c = context.container
-                        c.scope.launch { c.db.dao().grant(Entry(Bonds.giftRef(data.today, data.pal), System.currentTimeMillis(), coins, xp)) }
+                        c.scope.launch { c.explorer.reward { c.db.dao().grant(Entry(Bonds.giftRef(data.today, data.pal), System.currentTimeMillis(), coins, xp)) } }
                     }.padding(horizontal = 16.dp, vertical = 9.dp),
                 )
             }

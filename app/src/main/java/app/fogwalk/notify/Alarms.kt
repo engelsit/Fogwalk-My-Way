@@ -37,7 +37,7 @@ object Alarms {
     private const val CHANNEL_ALERTS = "alerts_v1"
     const val EXTRA_ROUTE = "route"
 
-    private const val ACTION_REMIND = "app.fogwalk.notify.REMIND"
+    private val ACTION_REMIND = app.fogwalk.BuildConfig.APPLICATION_ID + ".notify.REMIND"
 
     const val ID_WALK = 1
     private const val ID_REMIND = 2

@@ -9,7 +9,7 @@ plugins {
 
 // Release signing comes from environment variables (set by CI from repository secrets).
 // Without them the release build falls back to the debug key so it still installs.
-// `-Pdemo` builds app.fogwalk.demo with a made-up explored city for screenshots, next to the real install.
+// `-Pdemo` builds app.fogwalk.walkmode.demo with a made-up explored city for screenshots, next to the real install.
 val demo = project.hasProperty("demo")
 
 val releaseKeystore = System.getenv("SIGNING_KEYSTORE_PATH")?.let(::file)?.takeIf { it.exists() }
@@ -19,11 +19,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.fogwalk"
+        applicationId = "app.fogwalk.walkmode"
         minSdk = 26
         targetSdk = 36
-        versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.0.0"
+        versionCode = (System.getenv("VERSION_CODE") ?: "1036").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "1.18.0-walk.7"
         buildConfigField("boolean", "DEMO", demo.toString())
         if (demo) applicationIdSuffix = ".demo"
     }
@@ -63,6 +63,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -123,6 +124,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.16.1")
     // The real org.json, for tests of the backup (Android's own is only stubs on the JVM).
     testImplementation("org.json:json:20231013")
 }

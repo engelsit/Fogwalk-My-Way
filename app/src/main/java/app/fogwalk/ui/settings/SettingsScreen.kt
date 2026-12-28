@@ -205,6 +205,14 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             // Steps and the phone's touch.
             SectionTitle(stringResource(R.string.set_feel))
             UCard(padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+                Line(Icons.AutoMirrored.Rounded.DirectionsWalk, stringResource(R.string.walk_only), stringResource(R.string.walk_only_text)) {
+                    Toggle(settings.walkOnly, container::setWalkOnly)
+                }
+                Rule()
+                Line(Icons.Rounded.GpsOff, stringResource(R.string.approximate_play), stringResource(R.string.approximate_help)) {
+                    Toggle(settings.allowApproximate, container::setAllowApproximate)
+                }
+                Rule()
                 Line(Icons.Rounded.Bolt, stringResource(R.string.set_haptics), stringResource(R.string.set_haptics_text)) {
                     Toggle(settings.haptics) { v -> update { it.copy(haptics = v) } }
                 }
@@ -262,8 +270,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 container.scope.launch {
                     val ok = runCatching {
                         val text = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
-                        Backup.import(container.db, text, container.settings)
-                        container.explorer.load()
+                        container.explorer.importBackup(text)
                     }.isSuccess
                     withContext(Dispatchers.Main) { Toast.makeText(context, if (ok) restored else failed, Toast.LENGTH_SHORT).show() }
                 }
@@ -300,7 +307,7 @@ private fun HealthSource(settings: Settings) {
             runCatching { context.startActivity(health.storeIntent()) }
         }
     }
-    Line(Icons.Rounded.Speed, stringResource(R.string.set_health), stringResource(R.string.set_health_text)) {
+    Line(Icons.Rounded.Speed, stringResource(R.string.set_health), stringResource(if (settings.walkOnly) R.string.walk_only_health else R.string.set_health_text)) {
         Toggle(on && allowed != false) { v -> if (!v) use(false) else if (on && allowed == true) Unit else pick() }
     }
     if (on && allowed == false) {

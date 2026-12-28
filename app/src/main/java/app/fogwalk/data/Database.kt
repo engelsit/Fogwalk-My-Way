@@ -213,6 +213,21 @@ interface FogDao {
     @Query("UPDATE finds SET coins = coins * 2, xp = xp * 2 WHERE `key` = :key AND seen = 0")
     suspend fun doubleFind(key: String): Int
 
+    // Upgrade an empty placeholder from an original-game backup without
+    // duplicating the chest or overwriting another reward.
+    @Query("UPDATE finds SET relic = :id, duplicate = :duplicate WHERE `key` = :key AND relic = '' AND `at` = :at")
+    suspend fun restorePortrait(key: String, at: Long, id: String, duplicate: Boolean)
+
+    @Query("""
+        DELETE FROM ledger WHERE ref GLOB 'wm:copy:*#s*'
+        AND NOT EXISTS (
+            SELECT 1 FROM finds f
+            WHERE f.`key` = substr(ledger.ref, 9, instr(ledger.ref, '#s') - 9)
+              AND f.relic = '' AND f.`at` = ledger.`at`
+        )
+    """)
+    suspend fun dropRedundantCopyCredits()
+
     @Query("UPDATE finds SET seen = 1 WHERE `key` = :key")
     suspend fun markSeen(key: String)
 

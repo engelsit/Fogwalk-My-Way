@@ -1,12 +1,35 @@
 package app.fogwalk.data
 
 import androidx.room.withTransaction
+import app.fogwalk.domain.Relics
+import app.fogwalk.domain.Shards
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** The whole explored world as one JSON file, to move to a new phone or keep safe. */
 object Backup {
-    suspend fun export(db: FogDatabase, s: Settings? = null): String {
+    private const val LEGACY = "fogwalkWalkModeMagicV1"
+    private const val EXTRA = "fogwalkWalkModeMagicV2"
+    private val portraits = Relics.inSet(Relics.MAGIC).associateBy { it.id }
+
+    // Standard ledger credits keep a v1 reader's wallet intact even after spending.
+    // Avoid star: references, which would open a dialog for a set it doesn't know.
+    private val portable = buildMap {
+        put("set:magic", "wm:award:0")
+        for (i in 1..Relics.MAX_STARS) put(Relics.starRef(Relics.MAGIC, i), "wm:award:$i")
+    }
+    private val internal = portable.entries.associate { (ref, alias) -> alias to ref }
+    private const val COPY = "wm:copy:"
+
+    private fun entry(ref: String, at: Long, coins: Int, xp: Int) = JSONObject()
+        .put("ref", ref).put("at", at).put("coins", coins).put("xp", xp)
+
+    // Snapshot the chest, its receipts and the rest of the world together.
+    suspend fun export(db: FogDatabase, s: Settings? = null): String = db.withTransaction {
+        exportSnapshot(db, s)
+    }
+
+    private suspend fun exportSnapshot(db: FogDatabase, s: Settings?): String {
         val dao = db.dao()
         val o = JSONObject()
         o.put("app", "fogwalk")
@@ -19,15 +42,28 @@ object Backup {
                     .put("rare", d.rare).put("beacon", d.beacon).put("night", d.night).put("dawn", d.dawn).put("steps", d.steps))
             }
         })
+        // The base v1 file keeps every opened chest, its location, coins and XP.
+        // Old readers see an ordinary find with no relic and skip the extension.
+        val cards = JSONObject()
+        val ledger = JSONArray()
         o.put("finds", JSONArray().apply {
             dao.finds().forEach { f ->
-                put(JSONObject().put("key", f.key).put("at", f.at).put("rarity", f.rarity).put("relic", f.relic)
-                    .put("duplicate", f.duplicate).put("coins", f.coins).put("xp", f.xp).put("lat", f.lat).put("lon", f.lon))
+                val portrait = portraits[f.relic]
+                val magic = portrait != null
+                if (portrait != null) {
+                    cards.put(f.key, JSONObject().put("id", f.relic).put("duplicate", f.duplicate))
+                    if (f.duplicate) {
+                        val ref = Shards.tag(COPY + f.key, Shards.per(portrait.rarity))
+                        ledger.put(entry(ref, f.at, 0, 0))
+                    }
+                }
+                put(JSONObject().put("key", f.key).put("at", f.at).put("rarity", f.rarity).put("relic", if (magic) "" else f.relic)
+                    .put("duplicate", !magic && f.duplicate).put("coins", f.coins).put("xp", f.xp).put("lat", f.lat).put("lon", f.lon))
             }
         })
-        o.put("ledger", JSONArray().apply {
-            dao.ledger().forEach { e -> put(JSONObject().put("ref", e.ref).put("at", e.at).put("coins", e.coins).put("xp", e.xp)) }
-        })
+        dao.ledger().forEach { e -> ledger.put(entry(portable[e.ref] ?: e.ref, e.at, e.coins, e.xp)) }
+        o.put("ledger", ledger)
+        if (cards.length() > 0) o.put(EXTRA, JSONObject().put("cards", cards))
         // Journeys with their routes as flat lat, lon pairs.
         o.put("walks", JSONArray().apply {
             dao.walks().forEach { w ->
@@ -118,21 +154,39 @@ object Backup {
                     )
                 )
             }
+            val extra = o.optJSONObject(EXTRA) ?: o.optJSONObject(LEGACY)
+            val cards = extra?.optJSONObject("cards")
             val finds = o.getJSONArray("finds")
             for (i in 0 until finds.length()) {
                 val f = finds.getJSONObject(i)
-                dao.insertFind(
+                val key = f.getString("key")
+                val card = cards?.optJSONObject(key)
+                val id = card?.optString("id")?.takeIf { it in portraits && f.getString("relic").isEmpty() }
+                val duplicate = if (id != null) card.optBoolean("duplicate") else f.getBoolean("duplicate")
+                val inserted = dao.insertFind(
                     Find(
-                        f.getString("key"), f.getLong("at"), f.getInt("rarity"), f.getString("relic"), f.getBoolean("duplicate"),
+                        f.getString("key"), f.getLong("at"), f.getInt("rarity"), id ?: f.getString("relic"), duplicate,
                         f.getInt("coins"), f.getInt("xp"), f.getDouble("lat"), f.getDouble("lon"), seen = true,
                     )
                 )
+                if (inserted == -1L && id != null) dao.restorePortrait(key, f.getLong("at"), id, duplicate)
             }
             val ledger = o.getJSONArray("ledger")
+            extra?.optJSONArray("ledger")?.let { bonuses ->
+                for (j in 0 until bonuses.length()) {
+                    val bonus = bonuses.getJSONObject(j)
+                    if (bonus.optString("ref") in portable) ledger.put(bonus)
+                }
+            }
             for (i in 0 until ledger.length()) {
                 val e = ledger.getJSONObject(i)
-                dao.grant(Entry(e.getString("ref"), e.getLong("at"), e.getInt("coins"), e.getInt("xp")))
+                val ref = e.getString("ref")
+                dao.grant(Entry(internal[ref] ?: ref, e.getLong("at"), e.getInt("coins"), e.getInt("xp")))
             }
+            // A plain re-export has no cards, so the credit must remain with its
+            // placeholder. When a full backup restores that card, it supplies the
+            // shards itself. Never count the same copy in both places.
+            dao.dropRedundantCopyCredits()
             // Backups from 1.0 have no journeys.
             val walks = o.optJSONArray("walks") ?: JSONArray()
             for (i in 0 until walks.length()) {

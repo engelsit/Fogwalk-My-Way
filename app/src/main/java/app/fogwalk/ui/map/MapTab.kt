@@ -57,6 +57,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.GpsOff
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -198,7 +200,7 @@ fun MapTab(data: GameData, go: Go, focus: MutableStateFlow<MapFocus?>) {
     // A falling star from the bag, aimed by a tap anywhere in the land the walker stands in (#132).
     val aiming by go.starAim.collectAsStateWithLifecycle()
     var aimAt by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    val aimLand = if (aiming) live.fix?.takeIf { it.time > 0 && it.accuracy <= app.fogwalk.explore.Explorer.ALTAR_ACCURACY }
+    val aimLand = if (aiming) live.fix?.takeIf { it.canPlace(s.allowApproximate) }
         ?.let { Grid.sector(Grid.cell(it.lat, it.lon)) } else null
     val aimOk = aimLand != null && aimAt?.let { (la, lo) -> Grid.sector(Grid.cell(la, lo)) == aimLand } == true
     // A chest opened, by walking up or by the hook, lets go of its card.
@@ -298,7 +300,7 @@ fun MapTab(data: GameData, go: Go, focus: MutableStateFlow<MapFocus?>) {
     val shadowInk = U.c.violet.toArgb()
     val shrines = s.shrines.takeIf { it.day == data.today }
     overlay.scene = Scene(
-        fix = live.fix, trail = live.trail,
+        fix = live.fix, trail = live.trail, allowApproximate = s.allowApproximate,
         shrines = shrines?.shrines.orEmpty(), shrineChosen = shrines?.chosen, shrineReached = data.todayRow.beacon, ring = s.ring,
         week = data.week, opened = data.opened + s.dismissed, radar = s.radarUntil > data.now,
         style = s.fog, density = s.fogDensity, rarityColors = rarityColors, accent = accent, gold = gold, shadow = shadowInk,
@@ -1171,9 +1173,9 @@ private fun BottomPanel(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.too_fast), style = UType.Muted.copy(color = U.c.ink))
             }
-        } else if (s.walking && live.weak) {
-            // The dot still moves on a cell tower's guess, but the walk doesn't count: say so before the walker finds out (#82).
+        } else if ((s.walking || !s.walkOnly) && live.weak) {
             Spacer(Modifier.height(8.dp))
+            val allow = s.allowApproximate
             // A tap folds it to a line, so it doesn't cover the map all the way (#91).
             val small = WeakNotice.folded
             Row(
@@ -1184,10 +1186,24 @@ private fun BottomPanel(
                 GameIcon(Icons.Rounded.GpsOff, null, Modifier.size(18.dp), tint = U.c.flame)
                 Spacer(Modifier.width(8.dp))
                 val off = distance((fix?.accuracy ?: 0f).toDouble(), imperial)
+                if (small) {
                 Text(
                     stringResource(if (small) R.string.weak_gps_short else R.string.weak_gps, off),
                     style = UType.Muted.copy(color = U.c.ink), modifier = Modifier.weight(1f),
                 )
+                } else {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.approximate_play), style = UType.Strong.copy(fontSize = 14.sp))
+                    Text(
+                        stringResource(if (allow) R.string.approximate_active else R.string.weak_gps,
+                            distance((fix?.accuracy ?: 0f).toDouble(), imperial)),
+                        style = UType.Small.copy(color = U.c.ink),
+                    )
+                }
+                }
+                Spacer(Modifier.width(6.dp))
+                Switch(checked = allow, onCheckedChange = container::setAllowApproximate,
+                    colors = SwitchDefaults.colors(checkedTrackColor = U.c.accent))
                 Spacer(Modifier.width(6.dp))
                 GameIcon(
                     if (small) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,

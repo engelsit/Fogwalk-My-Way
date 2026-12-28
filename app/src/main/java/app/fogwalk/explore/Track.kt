@@ -10,7 +10,7 @@ import kotlin.math.sqrt
  * ones and wander by tens of metres even when the walker stands still; taken as they come, a walk
  * zigzags, counts every wobble as distance and looks like a car on each jump. So:
  *
- * - network positions are only shown while satellites are silent, never walked on;
+ * - network and imprecise fixes are display-only unless approximate play is enabled;
  * - a Kalman filter tuned to walking pace smooths the rest;
  * - a lone fix far from where the walker could be is dropped (three in a row mean a real jump);
  * - distance grows only once the smoothed position has left the last committed point by more than
@@ -21,7 +21,7 @@ import kotlin.math.sqrt
  * - while the pedometer listens and hears no steps, the walker is at rest whatever the satellites say:
  *   indoors their drift is slow, smooth and comes with a made-up speed, which nothing above catches.
  */
-class Track {
+class Track(private val allowApproximate: Boolean = false) {
     /** A cleaned position. [from] is where the walker came from when a step was made, else null. */
     data class Step(
         val lat: Double,
@@ -57,11 +57,16 @@ class Track {
     /** Null when [f] should only move the dot on the map (or nothing at all). */
     fun add(f: Fix): Step? {
         if (f.simulated) return simulated(f)
-        // A cell tower's guess may move the dot (see [hasGps]) but never walks.
-        if (!f.gps) return null
-        if (f.accuracy > MAX_ACCURACY) return null
-        lastGps = f.time
-        val acc = max(f.accuracy.toDouble(), 3.0)
+        if (f.approximate) {
+            if (!allowApproximate) return null
+            // Do not let a parallel cell or fused update displace an active precise GPS stream.
+            if (!f.gps && lastGps != 0L && f.time - lastGps in 0L..GPS_PRIORITY_MS) return null
+        } else {
+            lastGps = f.time
+        }
+        // A kilometre-wide uncertainty must neither freeze the walking filter nor
+        // permit kilometre-wide leaps. Keep the actual accuracy on the dot and Step.
+        val acc = noise(f)
 
         if (variance < 0 || f.time - time > GAP_MS) {
             reset(f, acc)
@@ -109,7 +114,7 @@ class Track {
             else -> null
         }
         if (fastEvidence != null) fastHits = if (fastEvidence) fastHits + 1 else 0
-        val fast = fastHits >= FAST_HITS || (fastNow && reported!! > Explorer.MAX_SPEED * 1.5)
+        val fast = fastHits >= FAST_HITS || (fastNow && (f.approximate || reported!! > Explorer.MAX_SPEED * 1.5))
 
         if (fast) {
             moveAnchor(f.time)
@@ -138,7 +143,10 @@ class Track {
     }
 
     /** True while satellites have spoken recently; network fixes may then not even move the dot. */
-    fun hasGps(now: Long): Boolean = now - lastGps < GPS_FRESH_MS
+    fun hasGps(now: Long): Boolean = lastGps != 0L && now - lastGps < GPS_FRESH_MS
+
+    private fun noise(f: Fix) = f.accuracy.toDouble().coerceIn(3.0, MAX_ACCURACY.toDouble())
+    private fun slack(f: Fix) = if (f.approximate) noise(f) else f.accuracy.toDouble()
 
     /** The pedometer started or stopped listening. Either way it is not trusted until it hears a first step. */
     fun pedometerRestarted() {
@@ -161,7 +169,7 @@ class Track {
         for (p in recent) {
             val dt = (f.time - p.time) / 1000.0
             if (dt < BURST_MIN_S) continue
-            val d = Grid.distance(p.lat, p.lon, f.lat, f.lon) - p.accuracy - f.accuracy
+            val d = Grid.distance(p.lat, p.lon, f.lat, f.lon) - slack(p) - slack(f)
             if (d > 0) best = max(best, d / dt)
         }
         return best
@@ -215,6 +223,7 @@ class Track {
         const val STILL_DRIFT = 25.0
         const val FAST_HITS = 3
         const val GAP_MS = 3 * 60_000L
+        private const val GPS_PRIORITY_MS = 5_000L
         const val GPS_FRESH_MS = 30_000L
         /** No steps for this long means at rest; the sensor may hold its count back for several seconds. */
         const val STEP_SILENCE_MS = 30_000L

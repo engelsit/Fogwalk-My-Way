@@ -1,3 +1,11 @@
+# Fogwalk: My Way
+
+*Same world. Our own path.*
+
+Independent unofficial fork of [Fogwalk](https://github.com/bigdevwhale/fogwalk) by bigdevwhale, based on v1.18.0. Licensed under the original MIT license; original authorship and license are retained. This fork adds manual start/stop of walks, map browsing without automatic progress, optional approximate GPS, collection additions and the ability to claim previously earned rewards while browsing. See [WALK_MODE.md](WALK_MODE.md) for the history and limitations of the imported 1.18.0-walk.7 source. Original project documentation follows below.
+
+---
+
 <div align="center">
 
 <img src="docs/logo.svg" width="96" alt="Fogwalk logo" />

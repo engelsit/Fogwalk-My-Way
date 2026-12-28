@@ -46,7 +46,7 @@ object Paths {
                 c.readTimeout = 40_000
                 c.requestMethod = "POST"
                 c.doOutput = true
-                c.setRequestProperty("User-Agent", "Fogwalk (app.fogwalk; github.com/bigdevwhale/fogwalk)")
+                c.setRequestProperty("User-Agent", "Fogwalk Walk Mode (${app.fogwalk.BuildConfig.APPLICATION_ID}; github.com/bigdevwhale/fogwalk)")
                 c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 c.outputStream.use { it.write(body.toByteArray()) }
                 if (c.responseCode != 200) error("HTTP ${c.responseCode}")

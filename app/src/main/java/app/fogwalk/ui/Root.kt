@@ -233,7 +233,12 @@ private fun Celebrations(data: GameData) {
     val fresh = data.badges.filter { it.id !in s.seenBadges }
     val newSet = Relics.completeSets(data.relics).firstOrNull { "set:$it" !in s.seenBadges }
     val race = data.ledger.lastOrNull { it.ref.startsWith("race:") && it.ref !in s.seenBadges }
-    val starUps = data.ledger.filter { it.ref.startsWith("star:") && it.ref !in s.seenBadges }
+    // A credit may come back via an original-game re-export without the portraits.
+    val starUps = data.ledger.filter {
+        it.ref.startsWith("star:") && it.ref !in s.seenBadges &&
+            (!it.ref.startsWith("star:magic:") ||
+                Relics.setStars(Relics.MAGIC, data.copies) >= (it.ref.substringAfterLast(':').toIntOrNull() ?: 1))
+    }
     val banners = data.ledger.filter { it.ref.startsWith("arms:") && it.ref !in s.seenBadges }
     val oldDeeds = if (Badges.OLD_TOLD in s.seenBadges || Badges.OLD_PAID !in s.seenBadges) emptyList()
         else data.ledger.filter { it.ref.startsWith("deed:") && it.xp == 0 }
@@ -274,7 +279,7 @@ private fun Celebrations(data: GameData) {
             keys = s.bag["key"] ?: 0, keyed = app.fogwalk.domain.Workshop.keyedRef(chest.key) in data.claimed,
             onKey = { container.scope.launch { container.explorer.keyChest(chest.key) } },
         ) {
-            container.scope.launch { container.db.dao().markSeen(chest.key) }
+            container.scope.launch { container.explorer.reward { container.db.dao().markSeen(chest.key) } }
         }
         shrine != null -> {
             val (kind, gift) = shrine
@@ -320,7 +325,9 @@ private fun Celebrations(data: GameData) {
             ) {
                 container.scope.launch {
                     val now = System.currentTimeMillis()
-                    for (l in levels) container.db.dao().grant(Entry(app.fogwalk.domain.Bonds.levelRef(pal, l), now, app.fogwalk.domain.Bonds.levelCoins(l), app.fogwalk.domain.Bonds.levelXp(l)))
+                    container.explorer.reward {
+                        for (l in levels) container.db.dao().grant(Entry(app.fogwalk.domain.Bonds.levelRef(pal, l), now, app.fogwalk.domain.Bonds.levelCoins(l), app.fogwalk.domain.Bonds.levelXp(l)))
+                    }
                 }
             }
         }
@@ -378,7 +385,12 @@ private fun Celebrations(data: GameData) {
                 title = c.badgeTitle(b.id),
                 text = c.badgeText(b, app.fogwalk.ui.imperialUnits()) + (if (fresh.size > 1) "\n" + stringResource(R.string.badge_more, fresh.size - 1) else "") +
                     "\n\n" + stringResource(R.string.deed_gives, fresh.sumOf { it.coins }, fresh.sumOf { it.xp }),
-            ) { container.scope.launch { container.explorer.claimDeeds(fresh); container.settings.update { it.copy(seenBadges = it.seenBadges + fresh.map { f -> f.id }) } } }
+            ) { container.scope.launch {
+                container.explorer.reward {
+                    container.explorer.claimDeeds(fresh)
+                    container.settings.update { it.copy(seenBadges = it.seenBadges + fresh.map { f -> f.id }) }
+                }
+            } }
         }
         data.level > s.levelSeen -> CelebrateDialog(
             data = data,
@@ -393,9 +405,11 @@ private fun Celebrations(data: GameData) {
             val level = data.level
             container.scope.launch {
                 val now = System.currentTimeMillis()
-                for (l in s.levelSeen + 1..level) container.db.dao().grant(Entry("lvl:$l", now, Levels.reward(l), 0))
-                container.explorer.claimLevels(level)
-                container.settings.update { it.copy(levelSeen = level) }
+                container.explorer.reward {
+                    for (l in s.levelSeen + 1..level) container.db.dao().grant(Entry("lvl:$l", now, Levels.reward(l), 0))
+                    container.explorer.claimLevels(level)
+                    container.settings.update { it.copy(levelSeen = level) }
+                }
             }
         }
     }

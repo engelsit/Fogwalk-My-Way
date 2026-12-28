@@ -290,6 +290,7 @@ fun setIcon(set: String): ImageVector = when (set) {
     "town" -> Icons.Rounded.Castle
     "myths" -> Icons.Rounded.Whatshot
     "mist" -> Icons.Rounded.Cloud
+    "magic" -> Icons.Rounded.WorkspacePremium
     "winter" -> Icons.Rounded.AcUnit
     "spring" -> Icons.Rounded.LocalFlorist
     "summer" -> Icons.Rounded.WbSunny

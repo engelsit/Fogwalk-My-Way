@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
@@ -44,7 +45,7 @@ class LocationFeed(private val context: Context, private val explorer: Explorer,
         if (users == 0) return
         users--
         if (users == 0) {
-            lm.removeUpdates(listener)
+            providerCall { lm.removeUpdates(listener) }
             onActive(false)
         }
     }
@@ -52,8 +53,17 @@ class LocationFeed(private val context: Context, private val explorer: Explorer,
     /** Called after the permission is granted while someone already holds the feed. */
     fun restart() {
         if (users == 0) return
-        lm.removeUpdates(listener)
+        providerCall { lm.removeUpdates(listener) }
         start()
+    }
+
+    // On devices granting only approximate location a GPS request may fail independently.
+    private inline fun <T> providerCall(block: () -> T): T? = try {
+        block()
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     private fun start() {
@@ -64,30 +74,31 @@ class LocationFeed(private val context: Context, private val explorer: Explorer,
             return
         }
         if (!permitted()) return
-        try {
-            // Providers switched off count too: subscribed now, they start reporting the moment location is turned
-            // on, without a restart of the app.
-            val providers = lm.getProviders(false)
-            if (LocationManager.GPS_PROVIDER in providers) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+        val providers = providerCall { lm.getProviders(false) }.orEmpty()
+        fun listen(name: String, interval: Long) {
+            if (name in providers) providerCall {
+                lm.requestLocationUpdates(name, interval, 0f, listener, Looper.getMainLooper())
             }
-            // Network positions arrive at once indoors; they only place the dot until satellites answer.
-            if (LocationManager.NETWORK_PROVIDER in providers) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, listener, Looper.getMainLooper())
-            }
-            val known = lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }
+        }
+        listen(LocationManager.GPS_PROVIDER, 1000L)
+        listen(LocationManager.NETWORK_PROVIDER, 5000L)
+        if (Build.VERSION.SDK_INT >= 31 && explorer.mode.window.allowApproximate) {
+            listen(LocationManager.FUSED_PROVIDER, 5000L)
+        }
+        val known = providerCall { lm.getProviders(true) }.orEmpty().mapNotNull { name ->
+            providerCall { lm.getLastKnownLocation(name) }
+        }
+        if (known.isNotEmpty()) {
             val fresh = known.filter { age(it) < FRESH_MS }.minByOrNull { it.accuracy }
             if (fresh != null) {
-                deliver(fresh)
+                deliver(fresh, cached = true)
             } else {
                 // Woken indoors where neither satellites nor towers answer yet: last night's place still sets the
                 // day's shrines and the dot, so the day can be planned from bed. Shown only, never walked on.
                 known.filter { age(it) < PLACE_MS }.minByOrNull { age(it) }?.let { l ->
-                    explorer.submit(Fix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 50f, System.currentTimeMillis(), gps = false))
+                    explorer.submit(Fix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 50f, System.currentTimeMillis(), gps = false, elapsedNanos = l.elapsedRealtimeNanos, cached = true))
                 }
             }
-        } catch (_: SecurityException) {
-        } catch (_: IllegalArgumentException) {
         }
     }
 
@@ -98,13 +109,15 @@ class LocationFeed(private val context: Context, private val explorer: Explorer,
      */
     private fun age(l: Location): Long = ((SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000).coerceAtLeast(0)
 
-    private fun deliver(l: Location) {
+    private fun deliver(l: Location, cached: Boolean = false) {
         explorer.submit(
             Fix(
                 lat = l.latitude,
                 lon = l.longitude,
                 accuracy = if (l.hasAccuracy()) l.accuracy else 50f,
                 time = System.currentTimeMillis() - age(l),
+                elapsedNanos = l.elapsedRealtimeNanos,
+                cached = cached,
                 bearing = if (l.hasBearing()) l.bearing else null,
                 gps = l.provider == LocationManager.GPS_PROVIDER,
                 speed = if (l.hasSpeed()) l.speed else null,

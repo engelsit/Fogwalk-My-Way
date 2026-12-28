@@ -69,6 +69,10 @@ object ContentEn : Content {
         "moon_key" to ("Moon Key" to "Opens a door that only exists after midnight."),
         "aurora_ribbon" to ("Aurora Ribbon" to "Green and violet, it moves on its own."),
         "void_pearl" to ("Void Pearl" to "Holds the dark between the stars. The rarest thing a walker finds."),
+        "nstkoshka" to ("Nstkoshka" to "At night the little ears twitch. They hear adventure tiptoeing around the corner."),
+        "angelgoroda" to ("AngelGoroda" to "When the city falls asleep, she lights one last lantern for those still on the road."),
+        "engelsitus" to ("Engelsitus" to "His compass points to the bridge where the next story begins."),
+        "sergino" to ("Sergino" to "One press turns a familiar courtyard into the first level of a grand adventure."),
         "frost_bell" to ("Frost Bell" to "Rings only when it is cold enough to see your breath."),
         "icicle_wand" to ("Icicle Wand" to "Never melts in the hand that found it."),
         "yule_candle" to ("Yule Candle" to "Burns the whole long night and is whole again by morning."),
@@ -171,6 +175,7 @@ object ContentEn : Content {
     override fun relicLore(id: String) = relics[id]?.second ?: ""
 
     override fun setName(set: String) = when (set) {
+        "magic" -> "Magical"
         "winter" -> "Midwinter Hoard"
         "spring" -> "Gifts of the Thaw"
         "summer" -> "Midsummer Treasures"
@@ -199,6 +204,7 @@ object ContentEn : Content {
     }
 
     override fun setTitle(set: String) = when (set) {
+        "magic" -> "Keeper of the Four Medallions"
         "winter" -> "Frostwalker"
         "spring" -> "Herald of Spring"
         "summer" -> "Child of the Sun"
@@ -268,8 +274,8 @@ object ContentEn : Content {
         "rare" to listOf("Glimmer of Blue", "Collector of Rarities", "Rare Breed", "Hundred Wonders"),
         "epic" to listOf("Touched by Magic", "Spellbound", "Arcane Hoard"),
         "legend" to listOf("Legendary Luck", "Fortune's Favourite", "Chosen by Fate"),
-        "relic" to listOf("Curiosity Shelf", "Cabinet of Wonders", "Museum Wing", "Hall of Relics", "Royal Collection", "Keeper of Treasures", "Six Sets' Worth", "Seven Sets' Worth", "Eight Sets' Worth", "Nine Sets' Worth", "Ten Sets' Worth", "Eleven Sets' Worth", "Twelve Sets' Worth", "Fourteen Sets' Worth", "Sixteen Sets' Worth", "Eighteen Sets' Worth", "Twenty Sets' Worth", "Twenty-Two Sets' Worth", "Every Last Relic"),
-        "set" to listOf("Complete Set", "Pair of Sets", "Three Sets Whole", "Four Sets Whole", "Five Sets Whole", "Six Sets Whole", "Seven Sets Whole", "Eight Sets Whole", "Nine Sets Whole", "Ten Sets Whole", "Eleven Sets Whole", "Twelve Sets Whole", "Fourteen Sets Whole", "Sixteen Sets Whole", "Eighteen Sets Whole", "Twenty Sets Whole", "Twenty-Two Sets Whole", "All Twenty-Four Sets"),
+        "relic" to listOf("Curiosity Shelf", "Cabinet of Wonders", "Museum Wing", "Hall of Relics", "Royal Collection", "Keeper of Treasures", "Six Sets' Worth", "Seven Sets' Worth", "Eight Sets' Worth", "Nine Sets' Worth", "Ten Sets' Worth", "Eleven Sets' Worth", "Twelve Sets' Worth", "Fourteen Sets' Worth", "Sixteen Sets' Worth", "Eighteen Sets' Worth", "Twenty Sets' Worth", "Twenty-Two Sets' Worth", "144 Relics", "Every Last Relic"),
+        "set" to listOf("Complete Set", "Pair of Sets", "Three Sets Whole", "Four Sets Whole", "Five Sets Whole", "Six Sets Whole", "Seven Sets Whole", "Eight Sets Whole", "Nine Sets Whole", "Ten Sets Whole", "Eleven Sets Whole", "Twelve Sets Whole", "Fourteen Sets Whole", "Sixteen Sets Whole", "Eighteen Sets Whole", "Twenty Sets Whole", "Twenty-Two Sets Whole", "Twenty-Four Sets", "All Twenty-Five Sets"),
         "season" to listOf("A Season Gathered", "Two Seasons", "Three Seasons", "The Turning Year"),
         "month" to listOf("A Month Gathered", "Three Months", "Half a Year", "The Twelve Months"),
         "stars" to listOf("First Glimmer", "Starlit Shelf", "Constellation", "Night Sky", "Hundred Stars", "Milky Way", "Two Hundred Stars", "Firmament"),

@@ -295,7 +295,7 @@ private fun QuestCard(q: Quest, data: GameData, imperial: Boolean, weekly: Boole
                     style = UType.Button.copy(color = U.c.onAccent),
                     modifier = Modifier.clip(CircleShape).background(U.c.accent).clickable {
                         val container = context.container
-                        container.scope.launch { container.db.dao().grant(Entry(q.ref, System.currentTimeMillis(), q.coins, q.xp)) }
+                        container.scope.launch { container.explorer.reward { container.db.dao().grant(Entry(q.ref, System.currentTimeMillis(), q.coins, q.xp)) } }
                     }.padding(horizontal = 16.dp, vertical = 9.dp),
                 )
             }

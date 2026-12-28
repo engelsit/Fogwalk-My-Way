@@ -216,7 +216,10 @@
     <string name="stop_walk">Стоп</string>
     <string name="walking_now">В пути</string>
     <string name="walking_wait">Ждём ваших первых шагов…</string>
-    <string name="weak_gps">Слабый сигнал GPS (±%1$s): туман не расступится, и этот отрезок пути не зачтётся. Выйдите на открытое место, подальше от высоких стен.</string>
+    <string name="approximate_play">Играть без GPS с низкой точностью</string>
+    <string name="approximate_help">Разрешить неточные координаты GPS и данные Wi-Fi или сотовой сети. Из-за погрешности туман и сундуки могут открыться там, где вы не были.</string>
+    <string name="weak_gps">Слабый GPS (±%1$s). Туман и сундуки пока не открываются.</string>
+    <string name="approximate_active">Точность ±%1$s. Возможны ошибки на карте и в расстоянии.</string>
     <string name="too_fast">Слишком быстро, путник. Туман расступается только перед пешими и велосипедистами.</string>
     <string name="need_location_title">Атласу нужно знать, где вы</string>
     <string name="need_location_text">Туман расступается там, где вы идёте. Ваш путь не покидает этот телефон.</string>
@@ -376,6 +379,10 @@
     <string name="set_units">Единицы</string>
     <string name="units_metric">Километры</string>
     <string name="units_imperial">Мили</string>
+    <string name="walk_only">Засчитывать прогресс только в режиме прогулки</string>
+    <string name="walk_only_text">До нажатия «В путь» и после «Стоп» карта показывает ваше положение без учёта перемещений. Уже заработанные награды можно забрать в любое время.</string>
+    <string name="walk_only_health">Учитываются только шаги во время прогулок</string>
+    <string name="walk_required">Сначала нажмите «В путь» на карте</string>
     <string name="set_feel">Шаги и отклик</string>
     <string name="set_haptics">Вибрация</string>
     <string name="set_haptics_text">У сундука и святилища</string>

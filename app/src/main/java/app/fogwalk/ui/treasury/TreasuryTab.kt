@@ -348,8 +348,10 @@ private fun offers(data: GameData, ware: Ware, go: Go): List<Offer> {
 
     fun buy(item: String, price: Int, apply: suspend () -> Unit) {
         container.scope.launch {
-            if (container.explorer.buy(item, price)) apply()
-            else withContext(Dispatchers.Main) { Toast.makeText(context, short, Toast.LENGTH_SHORT).show() }
+            container.explorer.purchase {
+                if (container.explorer.buy(item, price)) apply()
+                else withContext(Dispatchers.Main) { Toast.makeText(context, short, Toast.LENGTH_SHORT).show() }
+            }
         }
     }
 

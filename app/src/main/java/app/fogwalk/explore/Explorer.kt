@@ -1,5 +1,7 @@
 package app.fogwalk.explore
 
+import android.os.SystemClock
+import app.fogwalk.data.Backup
 import app.fogwalk.data.Cell
 import app.fogwalk.data.Day
 import app.fogwalk.data.Entry
@@ -101,11 +103,17 @@ data class Fix(
     val bearing: Float? = null,
     /** From the debug walker: skips the vehicle check. */
     val simulated: Boolean = false,
-    /** False for network (cell and Wi-Fi) positions, which are shown but never walked on. */
+    /** False for network or fused positions. Never turn these into simulated GPS. */
     val gps: Boolean = true,
     /** Ground speed from the satellites, m/s, when the phone reports it. */
     val speed: Float? = null,
-)
+    /** Elapsed time at the receiver, not the wall time at callback delivery. */
+    val elapsedNanos: Long = 0,
+    val cached: Boolean = false,
+) {
+    val approximate: Boolean get() = !gps || accuracy > Track.MAX_ACCURACY
+    fun canPlace(allowApproximate: Boolean) = time > 0 && (allowApproximate || accuracy <= Explorer.ALTAR_ACCURACY)
+}
 
 /** What the map shows live: where the walker is and how the current walk goes. */
 data class Live(
@@ -115,10 +123,7 @@ data class Live(
     val trail: List<Pair<Double, Double>> = emptyList(),
     /** True while the last fixes looked like a car or a train: nothing is revealed then. */
     val tooFast: Boolean = false,
-    /**
-     * True while only coarse fixes come (network, or GPS worse than [Track.MAX_ACCURACY]) and the satellites
-     * have been silent a while: the dot still moves, but nothing is walked on (#82).
-     */
+    /** The accuracy banner stays visible during approximate play so the user can turn it off. */
     val weak: Boolean = false,
 )
 
@@ -161,6 +166,8 @@ class Explorer(
     private val settings: SettingsStore,
     val fog: FogStore,
     private val scope: CoroutineScope,
+    val mode: WalkMode = WalkMode(),
+    private val requestWalk: () -> Unit = {},
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
     private val worker = Dispatchers.Default.limitedParallelism(1)
@@ -179,13 +186,6 @@ class Explorer(
         f(row)?.let { if (it != row) dao.upsertDay(it) }
     }
 
-    /**
-     * One fix, or one batch of steps, at a time, in the order they came. The worker alone doesn't see to that: it
-     * runs others while one waits for the database. A fix could then find the walk already ended by a later one
-     * and begin a new walk in the middle of the way, and steps wrote back a walk read before its last metres
-     * (#152, #162). Everything that changes [walk] holds this.
-     */
-    private val turn = Mutex()
     private val ready = CompletableDeferred<Unit>()
 
     private val _live = MutableStateFlow(Live())
@@ -194,7 +194,14 @@ class Explorer(
     private val _events = MutableSharedFlow<GameEvent>(extraBufferCapacity = 32)
     val events: SharedFlow<GameEvent> = _events
 
-    private val track = Track()
+    // A single-thread dispatcher still interleaves suspended transactions. Lock across suspensions.
+    private val progress = Mutex()
+    @Volatile private var window: WalkMode.Window? = null
+    @Volatile private var gameFix: Fix? = null
+    private var lastStamp = 0L
+    private var healthDay = Long.MIN_VALUE
+    private var healthTotal = 0L
+    private var rewardsPending = true
     private var walk: Walk? = null
     /** The walk whose route already has its starting point. */
     private var routed = -1L
@@ -219,49 +226,210 @@ class Explorer(
 
     fun load() {
         scope.launch(worker) {
-            val dao = db.dao()
-            dao.cellIds().forEach { fog.add(it) }
-            fog.changed()
-            mendClock()
-            walk = dao.lastWalk()
-            // A walk still under way when the app was closed or killed keeps its line on the map (#162).
-            walk?.takeIf { Journey.goesOn(it.end, System.currentTimeMillis()) }?.let { w ->
-                val way = Races.clean(dao.waypoints(w.id), { it.lat }, { it.lon }, { it.at }).map { it.lat to it.lon }
-                _live.update { it.copy(walk = w, trail = way.takeLast(4000)) }
-            }
-            dao.finds().forEach { if (it.relic.isNotEmpty()) found(it.relic) }
-            val ledger = dao.ledger()
-            monuments = Monuments.levels(ledger)
-            ledger.forEach {
-                if (it.ref.startsWith("sec:")) grantedSectors += it.ref
-                if (it.ref.startsWith("arms:")) it.ref.substringAfter(':').toIntOrNull()?.let { a -> raisedArms += a }
-            }
-            // Lands charted before the arms were there raise their banners now.
-            val now = System.currentTimeMillis()
-            grantedSectors.filter { it.endsWith(":${(Sectors.CHARTED * 100).toInt()}") }
-                .forEach { ref -> ref.split(":")[1].toLongOrNull()?.let { raiseArms(it, now) } }
-            // So do the stars of copies found before stars were counted.
-            grantSets(now)
-            // And monuments raised before raising them gave experience (#85).
-            Monuments.raised(ledger).forEach { (sector, level) -> dao.grant(Entry(Monuments.raiseRef(sector, level), now, 0, Monuments.raiseXp(level))) }
-            val s = settings.now()
-            if (s.lastLat != 0.0 || s.lastLon != 0.0) {
-                _live.update { it.copy(fix = Fix(s.lastLat, s.lastLon, 9999f, 0)) }
+            progress.withLock {
+                readWorld()
+                if (mode.window.allowed) reconcileRewards()
             }
             ready.complete(Unit)
-            upkeep(today())
-            payOldDeeds()
         }
+    }
+
+    suspend fun importBackup(text: String) = withContext(worker) {
+        ready.await()
+        progress.withLock {
+            Backup.import(db, text, settings)
+            readWorld()
+            if (mode.window.allowed) reconcileRewards()
+        }
+    }
+
+    private suspend fun readWorld() {
+        val dao = db.dao()
+        dao.cellIds().forEach { fog.add(it) }
+        fog.changed()
+        mendClock()
+        val ticket = mode.window
+        if (window == null) {
+            window = ticket
+            if (!ticket.restricted && ticket.sinceNanos == 0L) {
+                walk = dao.lastWalk()
+                walk?.takeIf { Journey.goesOn(it.end, System.currentTimeMillis()) }?.let { w ->
+                    val way = Races.clean(dao.waypoints(w.id), { it.lat }, { it.lon }, { it.at }).map { it.lat to it.lon }
+                    updateWalk { it.copy(walk = w, trail = way.takeLast(4000)) }
+                }
+            }
+        }
+        ownedRelics.clear()
+        relicCopies.clear()
+        openedWeek = Long.MIN_VALUE
+        dao.finds().forEach { if (it.relic.isNotEmpty()) found(it.relic) }
+        val ledger = dao.ledger()
+        monuments = Monuments.levels(ledger)
+        ledger.forEach {
+            if (it.ref.startsWith("sec:")) grantedSectors += it.ref
+            if (it.ref.startsWith("arms:")) it.ref.substringAfter(':').toIntOrNull()?.let { a -> raisedArms += a }
+        }
+        rewardsPending = true
+        val s = settings.now()
+        if (s.lastLat != 0.0 || s.lastLon != 0.0) {
+            _live.update { if (it.fix == null) it.copy(fix = Fix(s.lastLat, s.lastLon, 9999f, 0)) else it }
+        }
+    }
+
+    /** Defer catch-up rewards and daily housekeeping until play is permitted. */
+    private suspend fun reconcileRewards() {
+        if (!rewardsPending) return
+        val now = System.currentTimeMillis()
+        grantedSectors.filter { it.endsWith(":${(Sectors.CHARTED * 100).toInt()}") }
+            .forEach { ref -> ref.split(":")[1].toLongOrNull()?.let { raiseArms(it, now) } }
+        grantSets(now)
+        Monuments.raised(db.dao().ledger()).forEach { (sector, level) ->
+            db.dao().grant(Entry(Monuments.raiseRef(sector, level), now, 0, Monuments.raiseXp(level)))
+        }
+        upkeep(today())
+        payOldDeeds()
+        rewardsPending = false
     }
 
     suspend fun awaitReady() = ready.await()
 
-    fun submit(fix: Fix) {
+    /** An in-flight database write must not restore a stopped trail to the screen. */
+    private inline fun updateWalk(change: (Live) -> Live) {
+        val ticket = window ?: return
+        _live.update { if (mode.active(ticket)) change(it) else it }
+    }
+
+    fun boundary(ticket: WalkMode.Window) {
+        if (window?.session !== ticket.session) _live.update { Live(fix = it.fix) }
+        simulatingUntil = 0L
         scope.launch(worker) {
             ready.await()
-            turn.withLock { process(fix) }
+            progress.withLock { if (mode.window === ticket) switchTo(ticket) }
         }
     }
+
+    private suspend fun switchTo(ticket: WalkMode.Window) {
+        if (window === ticket) return
+        if (window?.session === ticket.session) {
+            // A precision switch starts a new position filter, not a second walk or race.
+            // No old coordinate may be used for manual game actions until a new reading arrives.
+            gameFix = null
+            lastStamp = 0L
+            window = ticket
+            _live.update { it.copy(walk = walk, trail = emptyList()) }
+            return
+        }
+        // Flush only already earned metres. No displayed coordinates are persisted.
+        if (pendingBond.isNotEmpty()) {
+            val earned = pendingBond.toMap()
+            pendingBond.clear()
+            settings.update { s -> s.copy(bond = s.bond + earned.mapValues { (pal, m) -> (s.bond[pal] ?: 0.0) + m }) }
+        }
+        window = ticket
+        walk = null
+        gameFix = null
+        lastStamp = 0
+        routed = -1L
+        lastSaved = 0
+        splitWalk = false
+        raceRoute = null
+        nearNotified.clear()
+        healthDay = Long.MIN_VALUE
+        healthTotal = 0
+        _live.update { Live(fix = it.fix) }
+        if (settings.now().race?.started?.let { it != 0L } == true) {
+            settings.update { s -> s.copy(race = s.race?.copy(started = 0L, reached = 0)) }
+        }
+        if (mode.active(ticket)) reconcileRewards()
+    }
+
+    /** Authorise at acquisition and again after waiting for the writer. */
+    fun submit(fix: Fix): kotlinx.coroutines.Job {
+        val ticket = mode.window
+        val admitted = ticket.accepts(fix, SystemClock.elapsedRealtimeNanos())
+        return scope.launch(worker) {
+            ready.await()
+            progress.withLock {
+                if (ticket !== mode.window) return@withLock
+                switchTo(ticket)
+                if (ticket !== mode.window) return@withLock
+                if (fix.lat !in -90.0..90.0 || fix.lon !in -180.0..180.0 ||
+                    !fix.accuracy.isFinite() || fix.accuracy < 0f) return@withLock
+                if (!fix.simulated && System.currentTimeMillis() < simulatingUntil) return@withLock
+                if (!admitted || !ticket.accepts(fix, SystemClock.elapsedRealtimeNanos())) {
+                    if (!ticket.allowed || gameFix == null) display(fix, ticket.display, false)
+                    return@withLock
+                }
+                if (!fix.simulated && (ticket.sinceNanos > 0 || ticket.allowApproximate)) {
+                    if (fix.elapsedNanos <= lastStamp) return@withLock
+                    lastStamp = fix.elapsedNanos
+                }
+                // Track resets before its Doppler check on the first observation.
+                if (!fix.simulated && (fix.speed ?: 0f) > MAX_SPEED &&
+                    ((ticket.allowApproximate && fix.approximate) ||
+                        ((ticket.restricted || ticket.allowApproximate) && fix.gps && !ticket.game.hasGps(fix.time)))) {
+                    display(fix, ticket.display, false)
+                    updateWalk { it.copy(tooFast = true) }
+                    return@withLock
+                }
+                val step = display(fix, ticket.game, true)
+                if (!mode.active(ticket)) return@withLock
+                if (gameFix?.time == fix.time && (if (ticket.allowApproximate) step != null && !step.fast
+                        else fix.accuracy <= BEACON_ACCURACY)) ensureBeacon(fix)
+                if (step == null || step.fast || !mode.active(ticket)) return@withLock
+                if (ticket.restricted || ticket.allowApproximate) db.withTransaction { process(fix, step, ticket) }
+                else process(fix, step, ticket)
+            }
+        }
+    }
+
+    /** Only this path runs in preview. No writes, shrine placement, rewards or game events. */
+    private fun display(f: Fix, track: Track, playing: Boolean): Track.Step? {
+        val prev = if (playing) gameFix else _live.value.fix
+        if (prev != null && prev.time > 0 && f.time <= prev.time &&
+            prev.time <= System.currentTimeMillis() + Skew.SLACK_MS && !f.simulated) return null
+        val step = track.add(f)
+        if (step == null) {
+            if (!track.hasGps(f.time)) {
+                if (playing && window?.allowApproximate == false && Dot.moves(gameFix, f)) gameFix = f
+                _live.update { (if (Dot.moves(it.fix, f)) it.copy(fix = f) else it).copy(weak = true) }
+            }
+            return null
+        }
+        val dot = f.copy(lat = step.lat, lon = step.lon)
+        if (playing && (!step.fast || window?.allowApproximate == false)) gameFix = dot
+        _live.update { it.copy(fix = dot, tooFast = playing && step.fast, weak = f.approximate) }
+        return step
+    }
+
+    /** Coordinate-dependent commands and explicit rewards follow the same session as GPS. */
+    private suspend fun <T> play(denied: T, action: suspend () -> T): T {
+        val ticket = mode.window
+        if (!ticket.allowed) {
+            requestWalk()
+            return denied
+        }
+        return withContext(worker) {
+            ready.await()
+            progress.withLock {
+                if (!mode.active(ticket)) return@withLock denied
+                switchTo(ticket)
+                if (!mode.active(ticket)) denied else action()
+            }
+        }
+    }
+
+    // Claims consume previously earned state. Never activate a session, accept a
+    // displayed location, or run movement housekeeping on behalf of a menu tap.
+    private suspend fun <T> claim(action: suspend () -> T): T = withContext(worker) {
+        ready.await()
+        progress.withLock { action() }
+    }
+
+    suspend fun reward(action: suspend () -> Unit) = claim(action)
+    suspend fun purchase(action: suspend () -> Unit) = play(Unit, action)
+
+    private fun rewardPosition(): Fix? = gameFix?.takeIf { window === mode.window && mode.window.allowed }
 
     /** Daily chores: streak shields for missed days. */
     private suspend fun upkeep(today: Long) {
@@ -329,28 +497,13 @@ class Explorer(
         }
     }
 
-    private suspend fun process(f: Fix) {
-        // While the debug walker runs, real GPS would drag the walker back home.
-        if (!f.simulated && System.currentTimeMillis() < simulatingUntil) return
-        val prev = _live.value.fix
-        // Out-of-order fixes are dropped; a shown one stamped in the future would otherwise hold back every fix after it.
-        if (prev != null && prev.time > 0 && f.time <= prev.time && prev.time <= System.currentTimeMillis() + Skew.SLACK_MS && !f.simulated) return
-        // The shrine needs only a rough idea of where the day begins; a cell tower's guess indoors will do.
-        if (f.accuracy <= BEACON_ACCURACY) ensureBeacon(f)
-        val step = track.add(f)
-        if (step == null) {
-            // Not walkable; still worth a dot on the map while satellites are silent, but only a fix no
-            // worse than the one shown, so a poor GPS and the cell towers don't toss the dot about (#35).
-            if (!track.hasGps(f.time)) _live.update { (if (Dot.moves(it.fix, f)) it.copy(fix = f) else it).copy(weak = true) }
-            return
-        }
-        _live.update { it.copy(fix = f.copy(lat = step.lat, lon = step.lon), tooFast = step.fast, weak = false) }
-        if (step.fast) return
-
+    private suspend fun process(f: Fix, step: Track.Step, ticket: WalkMode.Window) {
         val local = Instant.ofEpochMilli(f.time).atZone(zone())
         val day = local.toLocalDate().toEpochDay()
         upkeep(day)
         val s = settings.now()
+        // An admitted fix finishes atomically even if Stop arrives mid-write.
+        if (!mode.active(ticket) || !ticket.accepts(f, SystemClock.elapsedRealtimeNanos())) return
         val radius = Bonds.revealM(s, local.hour) * (if (s.lanternUntil > f.time) Shop.LANTERN_FACTOR else 1.0) *
             (if (WeekEvents.on(day) == WeekEvent.CLEAR_SKY) WeekEvents.CLEAR_FACTOR else 1.0) *
             // New Year's Eve: the mist parts wider all day.
@@ -452,7 +605,7 @@ class Explorer(
             if (w == null || !Journey.goesOn(w.end, f.time)) {
                 w = Walk(start = f.time, end = f.time, lat = step.lat, lon = step.lon)
                 w = w.copy(id = dao.insertWalk(w))
-                _live.update { it.copy(trail = emptyList()) }
+                updateWalk { it.copy(trail = emptyList()) }
             }
             w = w.copy(end = max(w.end, f.time), meters = w.meters + moved, cells = w.cells + fresh.size, caches = w.caches + foundHere)
             dao.upsertWalk(w)
@@ -469,8 +622,8 @@ class Explorer(
                 routed = w.id
             }
             // The trail follows steps only; a point for every wobble in place would scribble.
-            if (from != null) _live.update { l -> l.copy(walk = w, trail = (l.trail.ifEmpty { listOf(from) } + points).takeLast(4000)) }
-            else _live.update { it.copy(walk = w) }
+            if (from != null) updateWalk { l -> l.copy(walk = w, trail = (l.trail.ifEmpty { listOf(from) } + points).takeLast(4000)) }
+            else updateWalk { it.copy(walk = w) }
         }
         if (fresh.isNotEmpty()) fog.changed()
 
@@ -487,33 +640,45 @@ class Explorer(
         }
     }
 
-    /** The pedometer started or stopped listening; see [Track.pedometerRestarted]. */
-    fun pedometerRestarted() = track.pedometerRestarted()
-
-    /** The pedometer heard steps just now: the walker is not at rest. Called at once, unlike [addSteps]. */
-    fun stepped(at: Long) = track.stepped(at)
-
-    /**
-     * True while steps come from Health Connect: the pedometer then only tells walking from resting,
-     * and its counts are dropped, as Health Connect already has those steps and would count them twice.
-     */
     @Volatile
     var healthCounts = false
 
-    /** Steps from the pedometer: they go to the day, and to the walk while one is under way. */
-    fun addSteps(n: Int, at: Long) {
-        if (healthCounts) return
+    /** Flush measured steps before resetting their session. */
+    fun addSteps(ticket: WalkMode.Window, n: Int, at: Long) {
+        if (healthCounts || n <= 0 || !mode.active(ticket)) return
         scope.launch(worker) {
             ready.await()
-            val dao = db.dao()
-            val day = Instant.ofEpochMilli(at).atZone(zone()).toLocalDate().toEpochDay()
-            editDay(day) { it.copy(steps = it.steps + n) }
-            turn.withLock {
-                val w = walk?.takeIf { at - it.end <= Journey.GAP_MS } ?: return@launch
-                val next = w.copy(steps = w.steps + n)
-                dao.upsertWalk(next)
-                walk = next
-                _live.update { it.copy(walk = next) }
+            progress.withLock {
+                if (window !== ticket && !mode.active(ticket)) return@withLock
+                switchTo(ticket)
+                creditSteps(n, at)
+            }
+        }
+    }
+
+    private suspend fun creditSteps(n: Int, at: Long) {
+        val day = Instant.ofEpochMilli(at).atZone(zone()).toLocalDate().toEpochDay()
+        editDay(day) { it.copy(steps = it.steps + n) }
+        val w = walk?.takeIf { at - it.end <= Journey.GAP_MS } ?: return
+        val next = w.copy(steps = w.steps + n)
+        db.dao().upsertWalk(next)
+        walk = next
+        updateWalk { it.copy(walk = next) }
+    }
+
+    /** Cumulative reading strictly within this session, never a full day total. */
+    suspend fun walkHealth(ticket: WalkMode.Window, day: Long, total: Long, at: Long) {
+        if (!ticket.restricted || !mode.active(ticket)) return
+        play(Unit) {
+            if (!mode.active(ticket) || !healthCounts) return@play
+            if (healthDay != day) {
+                healthDay = day
+                healthTotal = 0
+            }
+            val capped = total.coerceIn(0L, MAX_DAY_STEPS)
+            if (capped > healthTotal) {
+                creditSteps((capped - healthTotal).toInt(), at)
+                healthTotal = capped
             }
         }
     }
@@ -530,24 +695,25 @@ class Explorer(
      * when it is more than Fogwalk already has, since Health Connect also holds the steps the phone's
      * own pedometer heard; so nothing is counted twice and steps once shown are never taken back.
      */
-    suspend fun healthSteps(days: Map<Long, Long>, walks: Map<Long, Long>) = withContext(worker) {
+    suspend fun healthSteps(ticket: WalkMode.Window, days: Map<Long, Long>, walks: Map<Long, Long>) = play(Unit) {
+        if (ticket.restricted || !mode.active(ticket)) return@play
         ready.await()
         val dao = db.dao()
         for ((day, total) in days) {
             val n = min(total, MAX_DAY_STEPS).toInt()
             editDay(day) { if (n > it.steps) it.copy(steps = n) else null }
         }
-        for ((id, total) in walks) turn.withLock {
+        for ((id, total) in walks) {
             val n = min(total, MAX_DAY_STEPS).toInt()
             val current = walk
             if (current?.id == id) {
-                if (n <= current.steps) return@withLock
+                if (n <= current.steps) continue
                 val next = current.copy(steps = n)
                 dao.upsertWalk(next)
                 walk = next
-                _live.update { it.copy(walk = next) }
+                updateWalk { it.copy(walk = next) }
             } else {
-                val w = dao.walks().firstOrNull { it.id == id } ?: return@withLock
+                val w = dao.walks().firstOrNull { it.id == id } ?: continue
                 if (n > w.steps) dao.upsertWalk(w.copy(steps = n))
             }
         }
@@ -586,18 +752,18 @@ class Explorer(
     }
 
     /** Pulls in [c] with the day's grappling hook, if it is within the throw. */
-    suspend fun hook(c: Cache): Bought = withContext(worker) {
-        val fix = _live.value.fix?.takeIf { it.time > 0 } ?: return@withContext Bought.NO_FIX
+    suspend fun hook(c: Cache): Bought = play(Bought.BUSY) {
+        val fix = gameFix?.takeIf { it.time > 0 } ?: return@play Bought.NO_FIX
         val dao = db.dao()
         val now = System.currentTimeMillis()
         val day = today()
         val s = settings.now()
         val gear = s.gear
-        if (dao.ledger().count { it.ref.startsWith("buy:${Hook.ref(day)}:") } >= Hook.throws(gear)) return@withContext Bought.BUSY
-        if (dao.findKeys(c.key).contains(c.key)) return@withContext Bought.BUSY
+        if (dao.ledger().count { it.ref.startsWith("buy:${Hook.ref(day)}:") } >= Hook.throws(gear)) return@play Bought.BUSY
+        if (dao.findKeys(c.key).contains(c.key)) return@play Bought.BUSY
         val beyond = Grid.distance(fix.lat, fix.lon, c.lat, c.lon) - Bonds.openM(s)
-        if (beyond > Hook.range(gear)) return@withContext Bought.FAR
-        if (!buy(Hook.ref(day), Hook.price(beyond))) return@withContext Bought.NO_GOLD
+        if (beyond > Hook.range(gear)) return@play Bought.FAR
+        if (!buy(Hook.ref(day), Hook.price(beyond))) return@play Bought.NO_GOLD
         if (open(c, now, s)) {
             editDay(day) { it.copy(caches = it.caches + 1, rare = it.rare + if (c.rarity >= Rarity.RARE) 1 else 0) }
         }
@@ -625,6 +791,7 @@ class Explorer(
      * the day's first ones and those the scroll of wandering moved (#68) alike.
      */
     private fun ontoPaths(day: Long, salt: Int, lat: Double, lon: Double, level: Int, placed: List<Shrine>) {
+        val ticket = window ?: return
         val cands = Beacons.candidates(day, salt, lat, lon, level)
         scope.launch {
             val ways = Paths.near(cands.flatMap { it.second }) ?: return@launch
@@ -635,7 +802,7 @@ class Explorer(
                 // scroll moved them again meanwhile.
                 if (db.dao().day(day)?.beacon == true) return@withContext
                 settings.update { s ->
-                    if (s.shrines.day == day && s.shrines.chosen == null && s.shrines.shrines == placed) s.copy(shrines = s.shrines.copy(shrines = moved)) else s
+                    if (mode.active(ticket) && s.shrines.day == day && s.shrines.chosen == null && s.shrines.shrines == placed) s.copy(shrines = s.shrines.copy(shrines = moved)) else s
                 }
             }
         }
@@ -671,14 +838,14 @@ class Explorer(
     }
 
     /** Reads the scroll of wandering: today's shrines move elsewhere, each reading in a day dearer than the last (#46). */
-    suspend fun rerollShrines(): Bought = withContext(worker) {
-        val fix = _live.value.fix?.takeIf { it.time > 0 } ?: return@withContext Bought.NO_FIX
+    suspend fun rerollShrines(): Bought = play(Bought.BUSY) {
+        val fix = gameFix?.takeIf { it.time > 0 } ?: return@play Bought.NO_FIX
         val day = today()
         val dao = db.dao()
-        if (settings.now().shrines.day != day || dao.day(day)?.beacon == true) return@withContext Bought.BUSY
+        if (settings.now().shrines.day != day || dao.day(day)?.beacon == true) return@play Bought.BUSY
         val ledger = dao.ledger()
         val read = Shop.rerollsOn(day, ledger, zone())
-        if (!buy("reroll", Shop.rerollPrice(read))) return@withContext Bought.NO_GOLD
+        if (!buy("reroll", Shop.rerollPrice(read))) return@play Bought.NO_GOLD
         val level = Levels.level(Wallet.xp(fog.size, dao.finds(), ledger))
         // The scroll moves them away from where they stood, not back to the same spots in new colours (#99).
         val past = past(settings.now())
@@ -689,10 +856,10 @@ class Explorer(
     }
 
     /** Buys an altar into the satchel (#51); the week's next one costs twice as much. */
-    suspend fun buyAltar(): Bought = withContext(worker) {
+    suspend fun buyAltar(): Bought = play(Bought.BUSY) {
         val week = Caches.week(today())
-        val price = Shop.altarPrice(Shop.altarsBought(week, db.dao().ledger())) ?: return@withContext Bought.BUSY
-        if (!buy("altar:$week", price)) return@withContext Bought.NO_GOLD
+        val price = Shop.altarPrice(Shop.altarsBought(week, db.dao().ledger())) ?: return@play Bought.BUSY
+        if (!buy("altar:$week", price)) return@play Bought.NO_GOLD
         settings.update { it.copy(altars = it.altars + 1) }
         Bought.OK
     }
@@ -701,16 +868,16 @@ class Explorer(
      * Raises the monument on [sector] a level (#50); only a land charted enough to fly its banner takes one.
      * The first level is raised on the spot (#78): the walker must stand in that land, and it stands where they do.
      */
-    suspend fun raiseMonument(sector: Long): Bought = withContext(worker) {
-        if (fog.sectorShare(sector) < Sectors.CHARTED) return@withContext Bought.NOTHING
+    suspend fun raiseMonument(sector: Long): Bought = play(Bought.BUSY) {
+        if (fog.sectorShare(sector) < Sectors.CHARTED) return@play Bought.NOTHING
         val level = Monuments.levels(db.dao().ledger())[sector] ?: 0
         val spot = if (level == 0) when (standingIn(sector)) {
-            null -> return@withContext Bought.NO_FIX
-            false -> return@withContext Bought.FAR
-            else -> _live.value.fix!!
+            null -> return@play Bought.NO_FIX
+            false -> return@play Bought.FAR
+            else -> gameFix!!
         } else null
-        if (coins() < Monuments.price(level)) return@withContext Bought.NO_GOLD
-        if (!buy(Monuments.item(sector, level + 1), Monuments.price(level))) return@withContext Bought.NO_GOLD
+        if (coins() < Monuments.price(level)) return@play Bought.NO_GOLD
+        if (!buy(Monuments.item(sector, level + 1), Monuments.price(level))) return@play Bought.NO_GOLD
         if (spot != null) settings.update { it.copy(sites = it.sites + (sector to Monuments.Site(spot.lat, spot.lon))) }
         db.dao().grant(Entry(Monuments.raiseRef(sector, level + 1), System.currentTimeMillis(), 0, Monuments.raiseXp(level + 1)))
         monuments = Monuments.levels(db.dao().ledger())
@@ -723,14 +890,14 @@ class Explorer(
     }
 
     /** A monument from before sites, still at its land's heart, moved once to where the walker stands (#78). */
-    suspend fun settleMonument(sector: Long): Bought = withContext(worker) {
-        if ((monuments[sector] ?: 0) == 0 || !Monuments.unsettled(sector, settings.now().sites[sector])) return@withContext Bought.NOTHING
+    suspend fun settleMonument(sector: Long): Bought = play(Bought.BUSY) {
+        if ((monuments[sector] ?: 0) == 0 || !Monuments.unsettled(sector, settings.now().sites[sector])) return@play Bought.NOTHING
         when (standingIn(sector)) {
-            null -> return@withContext Bought.NO_FIX
-            false -> return@withContext Bought.FAR
+            null -> return@play Bought.NO_FIX
+            false -> return@play Bought.FAR
             else -> Unit
         }
-        val fix = _live.value.fix!!
+        val fix = gameFix!!
         // The words carved on it move with it.
         settings.update { it.copy(sites = it.sites + (sector to Monuments.Site(fix.lat, fix.lon, it.sites[sector]?.words.orEmpty()))) }
         Bought.OK
@@ -740,16 +907,16 @@ class Explorer(
      * Moves a raised monument to where the walker stands, in its own land, for gold (#130); each move of it
      * costs twice the last. The words carved on it go along.
      */
-    suspend fun moveMonument(sector: Long): Bought = withContext(worker) {
-        if ((monuments[sector] ?: 0) == 0) return@withContext Bought.NOTHING
+    suspend fun moveMonument(sector: Long): Bought = play(Bought.BUSY) {
+        if ((monuments[sector] ?: 0) == 0) return@play Bought.NOTHING
         when (standingIn(sector)) {
-            null -> return@withContext Bought.NO_FIX
-            false -> return@withContext Bought.FAR
+            null -> return@play Bought.NO_FIX
+            false -> return@play Bought.FAR
             else -> Unit
         }
-        val fix = _live.value.fix!!
+        val fix = gameFix!!
         val price = Monuments.movePrice(Monuments.moves(sector, db.dao().ledger()))
-        if (!buy(Monuments.moveItem(sector), price)) return@withContext Bought.NO_GOLD
+        if (!buy(Monuments.moveItem(sector), price)) return@play Bought.NO_GOLD
         settings.update { it.copy(sites = it.sites + (sector to Monuments.Site(fix.lat, fix.lon, it.sites[sector]?.words.orEmpty()))) }
         Bought.OK
     }
@@ -767,7 +934,7 @@ class Explorer(
 
     /** Null without a fix good enough to set a stone by, else whether the walker stands in [sector]. */
     private fun standingIn(sector: Long): Boolean? {
-        val fix = _live.value.fix?.takeIf { it.time > 0 && it.accuracy <= ALTAR_ACCURACY } ?: return null
+        val fix = gameFix?.takeIf { it.canPlace(window?.allowApproximate == true) } ?: return null
         return Grid.sector(Grid.cell(fix.lat, fix.lon)) == sector
     }
 
@@ -806,10 +973,10 @@ class Explorer(
      */
     suspend fun refog(walkId: Long, from: Long, to: Long): Int = withContext(worker) {
         ready.await()
-        turn.withLock { mistBack(walkId, from, to) }
+        progress.withLock { refogLocked(walkId, from, to) }
     }
 
-    private suspend fun mistBack(walkId: Long, from: Long, to: Long): Int {
+    private suspend fun refogLocked(walkId: Long, from: Long, to: Long): Int {
         val dao = db.dao()
         val ids = dao.cellsBetween(from, to)
         if (ids.isNotEmpty()) {
@@ -829,7 +996,7 @@ class Explorer(
             dao.upsertWalk(next)
             if (walk?.id == walkId) {
                 walk = next
-                _live.update { it.copy(walk = next) }
+                updateWalk { it.copy(walk = next) }
             }
         }
         val dayNo = Instant.ofEpochMilli(from).atZone(zone()).toLocalDate().toEpochDay()
@@ -847,12 +1014,12 @@ class Explorer(
     }
 
     /** Sets an altar from the satchel where the walker stands. */
-    suspend fun placeAltar(): Bought = withContext(worker) {
-        val fix = _live.value.fix?.takeIf { it.time > 0 && it.accuracy <= ALTAR_ACCURACY } ?: return@withContext Bought.NO_FIX
+    suspend fun placeAltar(): Bought = play(Bought.BUSY) {
+        val fix = gameFix?.takeIf { it.canPlace(window?.allowApproximate == true) } ?: return@play Bought.NO_FIX
         val s = settings.now()
-        if (s.altars <= 0) return@withContext Bought.NOTHING
+        if (s.altars <= 0) return@play Bought.NOTHING
         val last = s.ring.lastOrNull()
-        if (last != null && Grid.distance(last.first, last.second, fix.lat, fix.lon) > Altars.sideM(s.gear)) return@withContext Bought.FAR
+        if (last != null && Grid.distance(last.first, last.second, fix.lat, fix.lon) > Altars.sideM(s.gear)) return@play Bought.FAR
         settings.update { it.copy(altars = it.altars - 1, ring = it.ring + (fix.lat to fix.lon)) }
         Bought.OK
     }
@@ -861,11 +1028,11 @@ class Explorer(
      * Closes the ring: the mist inside lifts and the altars are spent. With the altars' gear far enough along,
      * the week's chests inside open too (#100): the ring was walked around for them.
      */
-    suspend fun closeRing(): Bought = withContext(worker) {
+    suspend fun closeRing(): Bought = play(Bought.BUSY) {
         val s = settings.now()
         val ring = s.ring
-        if (ring.size < Altars.MIN) return@withContext Bought.NOTHING
-        if (!Altars.canClose(ring, s.gear)) return@withContext Bought.FAR
+        if (ring.size < Altars.MIN) return@play Bought.NOTHING
+        if (!Altars.canClose(ring, s.gear)) return@play Bought.FAR
         val now = System.currentTimeMillis()
         val fresh = ArrayList<Long>()
         val touched = HashSet<Long>()
@@ -1036,31 +1203,31 @@ class Explorer(
     }
 
     /** A kept oath returns its stake with a relic and experience, shown as a find. */
-    suspend fun keepOath(): Boolean = withContext(worker) {
-        val o = settings.now().oath ?: return@withContext false
+    suspend fun keepOath(): Boolean = claim {
+        val o = settings.now().oath ?: return@claim false
         val dao = db.dao()
-        if (!Oaths.kept(o, dao.days())) return@withContext false
-        val at = _live.value.fix
+        if (!Oaths.kept(o, dao.days())) return@claim false
+        val at = rewardPosition()
         val (relic, dup) = pickRelic(Oaths.rarity(o.stake, o.level), ownedRelics, o.week * 31 + o.stake, Relics.openOn(today(), at?.lat ?: 0.0))
         val find = Find(
             key = "o:${o.week}", at = System.currentTimeMillis(), rarity = relic.rarity.ordinal, relic = relic.id, duplicate = dup,
             coins = o.stake + if (dup) Relics.dupeCoins(relic) else 0, xp = Oaths.xp(o.stake, o.level),
             lat = at?.lat ?: 0.0, lon = at?.lon ?: 0.0,
         )
-        if (dao.insertFind(find) == -1L) return@withContext false
+        if (dao.insertFind(find) == -1L) return@claim false
         found(relic.id)
         grantSets(find.at)
         true
     }
 
     /** Buys a treasure map of [tier], its treasure hidden where the mist is thickest around the walker. */
-    suspend fun buyTreasure(tier: Int): Bought = withContext(worker) {
-        if (settings.now().treasure != null) return@withContext Bought.BUSY
-        val fix = _live.value.fix?.takeIf { it.time > 0 } ?: return@withContext Bought.NO_FIX
+    suspend fun buyTreasure(tier: Int): Bought = play(Bought.BUSY) {
+        if (settings.now().treasure != null) return@play Bought.BUSY
+        val fix = gameFix?.takeIf { it.time > 0 } ?: return@play Bought.NO_FIX
         val t = Treasures.tiers[tier]
         val now = System.currentTimeMillis()
         val map = Treasures.place(now, tier, fix.lat, fix.lon) { a, b -> fog.exploredAround(a, b, 120.0) }
-        if (!buy("treasure:$tier", t.price)) return@withContext Bought.NO_GOLD
+        if (!buy("treasure:$tier", t.price)) return@play Bought.NO_GOLD
         settings.update { it.copy(treasure = map) }
         Bought.OK
     }
@@ -1070,29 +1237,28 @@ class Explorer(
     }
 
     /** The tavern's rumour: free when there is nothing worth telling. */
-    suspend fun hearRumor(): Bought = withContext(worker) {
-        val fix = _live.value.fix?.takeIf { it.time > 0 } ?: return@withContext Bought.NO_FIX
+    suspend fun hearRumor(): Bought = play(Bought.BUSY) {
+        val fix = gameFix?.takeIf { it.time > 0 } ?: return@play Bought.NO_FIX
         val week = Caches.week(today())
-        if (settings.now().rumor?.week == week) return@withContext Bought.BUSY
+        if (settings.now().rumor?.week == week) return@play Bought.BUSY
         val opened = db.dao().findKeys("c:$week:").toSet() + settings.now().dismissed
-        val rumor = Rumors.hear(fix.lat, fix.lon, week, opened) ?: return@withContext Bought.NOTHING
-        if (!buy("rumor:$week", Rumors.PRICE)) return@withContext Bought.NO_GOLD
+        val rumor = Rumors.hear(fix.lat, fix.lon, week, opened) ?: return@play Bought.NOTHING
+        if (!buy("rumor:$week", Rumors.PRICE)) return@play Bought.NO_GOLD
         settings.update { it.copy(rumor = rumor) }
         Bought.OK
     }
 
     /** The next step of a piece of gear. */
-    suspend fun buyGear(id: String): Bought = withContext(worker) {
+    suspend fun buyGear(id: String): Bought = play(Bought.BUSY) {
         val level = settings.now().gear[id] ?: 0
-        val price = Gear.price(id, level) ?: return@withContext Bought.BUSY
-        if (!buy("gear:$id:${level + 1}", price)) return@withContext Bought.NO_GOLD
+        val price = Gear.price(id, level) ?: return@play Bought.BUSY
+        if (!buy("gear:$id:${level + 1}", price)) return@play Bought.NO_GOLD
         settings.update { it.copy(gear = it.gear + (id to level + 1)) }
         Bought.OK
     }
 
     /** Takes the chapters and gifts of the Great Road's stations reached and not yet taken. */
-    suspend fun claimStations(): Int = withContext(worker) {
-        ready.await()
+    suspend fun claimStations(): Int = claim {
         val dao = db.dao()
         val claimed = dao.ledger().mapTo(HashSet()) { it.ref }
         val reached = app.fogwalk.domain.Road.reached(app.fogwalk.domain.Road.km(dao.days()))
@@ -1113,8 +1279,7 @@ class Explorer(
     }
 
     /** Empties the satchel of the road's finds into the walker's hands; returns how many there were. */
-    suspend fun openSatchel(): Int = withContext(worker) {
-        ready.await()
+    suspend fun openSatchel(): Int = claim {
         val dao = db.dao()
         val claimed = dao.ledger().mapTo(HashSet()) { it.ref }
         val finds = app.fogwalk.domain.Wayside.satchel(app.fogwalk.domain.Road.km(dao.days()), claimed)
@@ -1141,7 +1306,7 @@ class Explorer(
     private suspend fun giveRelic(ref: String, rarity: Rarity, at: Long, seed: Long, coins: Int, xp: Int) {
         val dao = db.dao()
         if (dao.grant(Entry(ref, at, 0, 0)) == -1L) return
-        val fix = _live.value.fix
+        val fix = rewardPosition()
         val (relic, dup) = pickRelic(rarity, ownedRelics, seed, Relics.openOn(today(), fix?.lat ?: 0.0))
         val find = Find(
             key = ref, at = at, rarity = rarity.ordinal, relic = relic.id, duplicate = dup,
@@ -1177,12 +1342,14 @@ class Explorer(
 
     /** Debug builds: walk to a point at a stroll, without leaving the chair. */
     fun simulateTo(lat: Double, lon: Double) {
+        val ticket = mode.window
         scope.launch {
             val from = _live.value.fix ?: return@launch
             val d = Grid.distance(from.lat, from.lon, lat, lon)
             val steps = max(1, (d / 8).toInt())
             simulatingUntil = System.currentTimeMillis() + steps * 60L + 60_000
             for (i in 1..steps) {
+                if (ticket !== mode.window) return@launch
                 val t = i.toDouble() / steps
                 submit(Fix(from.lat + (lat - from.lat) * t, from.lon + (lon - from.lon) * t, 5f, System.currentTimeMillis(), simulated = true))
                 kotlinx.coroutines.delay(60)
@@ -1196,12 +1363,12 @@ class Explorer(
     }
 
     /** Makes one of recipe [id] in the workshop, for shards and gold. */
-    suspend fun craft(id: String): Bought = withContext(worker) {
+    suspend fun craft(id: String): Bought = play(Bought.BUSY) {
         val r = Workshop.recipe(id)
-        if ((settings.now().bag[id] ?: 0) >= Workshop.MAX) return@withContext Bought.BUSY
+        if ((settings.now().bag[id] ?: 0) >= Workshop.MAX) return@play Bought.BUSY
         val (shards, gold) = Workshop.cost(r, Caches.week(today()))
-        if (shards() < shards) return@withContext Bought.NO_SHARDS
-        if (coins() < gold) return@withContext Bought.NO_GOLD
+        if (shards() < shards) return@play Bought.NO_SHARDS
+        if (coins() < gold) return@play Bought.NO_GOLD
         val now = System.currentTimeMillis()
         db.dao().grant(Entry(Workshop.craftRef(id, now, shards), now, -gold, 0))
         settings.update { it.copy(bag = it.bag + (id to (it.bag[id] ?: 0) + 1)) }
@@ -1217,18 +1384,18 @@ class Explorer(
     }
 
     /** The land the walker stands in, by a fix good enough to aim a star or set a stone by; null without one. */
-    fun landHere(): Long? = _live.value.fix?.takeIf { it.time > 0 && it.accuracy <= ALTAR_ACCURACY }?.let { Grid.sector(Grid.cell(it.lat, it.lon)) }
+    fun landHere(): Long? = gameFix?.takeIf { mode.window.allowed && window === mode.window && it.canPlace(window?.allowApproximate == true) }?.let { Grid.sector(Grid.cell(it.lat, it.lon)) }
 
     /**
      * A falling star: the mist lifts all around ([lat], [lon]) (#81), a point the walker chose in the land they
      * stand in (#132), and the ground counts for the day.
      */
-    suspend fun useStar(lat: Double, lon: Double): Bought = withContext(worker) {
-        val here = landHere() ?: return@withContext Bought.NO_FIX
-        if (Grid.sector(Grid.cell(lat, lon)) != here) return@withContext Bought.FAR
-        if (Workshop.starsOn(today(), db.dao().ledger(), zone()) >= Workshop.STARS_A_DAY) return@withContext Bought.LIMIT
+    suspend fun useStar(lat: Double, lon: Double): Bought = play(Bought.BUSY) {
+        val here = landHere() ?: return@play Bought.NO_FIX
+        if (Grid.sector(Grid.cell(lat, lon)) != here) return@play Bought.FAR
+        if (Workshop.starsOn(today(), db.dao().ledger(), zone()) >= Workshop.STARS_A_DAY) return@play Bought.LIMIT
         val now = System.currentTimeMillis()
-        if (!spend("star", now)) return@withContext Bought.BUSY
+        if (!spend("star", now)) return@play Bought.BUSY
         val fresh = ArrayList<Long>()
         val touched = HashSet<Long>()
         val newSectors = HashSet<Long>()
@@ -1253,13 +1420,13 @@ class Explorer(
     }
 
     /** The seeker's compass: points to a great chest not far off, shown through the mist for the week. */
-    suspend fun useCompass(): Bought = withContext(worker) {
-        val fix = _live.value.fix?.takeIf { it.time > 0 } ?: return@withContext Bought.NO_FIX
+    suspend fun useCompass(): Bought = play(Bought.BUSY) {
+        val fix = gameFix?.takeIf { it.time > 0 } ?: return@play Bought.NO_FIX
         val week = Caches.week(today())
         val s = settings.now()
         val skip = db.dao().findKeys("c:$week:").toSet() + s.dismissed + listOfNotNull(s.rumor?.key, s.compass?.key)
-        val target = Workshop.seek(fix.lat, fix.lon, week, skip) ?: return@withContext Bought.NOTHING
-        if (!spend("compass", System.currentTimeMillis())) return@withContext Bought.BUSY
+        val target = Workshop.seek(fix.lat, fix.lon, week, skip) ?: return@play Bought.NOTHING
+        if (!spend("compass", System.currentTimeMillis())) return@play Bought.BUSY
         settings.update { it.copy(compass = target) }
         Bought.OK
     }
@@ -1268,21 +1435,21 @@ class Explorer(
      * The golden key: the next chest opened gives twice its gold and experience. One key turns at a time (#139):
      * a second one turned at once waited for the chest after, and looked like gold spent for nothing.
      */
-    suspend fun useKey(): Bought = withContext(worker) {
-        if (settings.now().luck > 0) return@withContext Bought.LIMIT
-        if (!spend("key", System.currentTimeMillis())) return@withContext Bought.BUSY
+    suspend fun useKey(): Bought = play(Bought.BUSY) {
+        if (settings.now().luck > 0) return@play Bought.LIMIT
+        if (!spend("key", System.currentTimeMillis())) return@play Bought.BUSY
         settings.update { it.copy(luck = it.luck + 1) }
         Bought.OK
     }
 
     /** Turns a golden key in the chest [key] that lies open and not yet taken (#119): it gives twice as much, once. */
-    suspend fun keyChest(key: String): Bought = withContext(worker) {
+    suspend fun keyChest(key: String): Bought = claim {
         val dao = db.dao()
-        if (!key.startsWith("c:") || (settings.now().bag["key"] ?: 0) <= 0) return@withContext Bought.BUSY
-        if (dao.finds().none { it.key == key && !it.seen }) return@withContext Bought.BUSY
+        if (!key.startsWith("c:") || (settings.now().bag["key"] ?: 0) <= 0) return@claim Bought.BUSY
+        if (dao.finds().none { it.key == key && !it.seen }) return@claim Bought.BUSY
         val now = System.currentTimeMillis()
-        if (dao.grant(Entry(Workshop.keyedRef(key), now)) == -1L) return@withContext Bought.LIMIT
-        if (dao.doubleFind(key) == 0) return@withContext Bought.BUSY
+        if (dao.grant(Entry(Workshop.keyedRef(key), now)) == -1L) return@claim Bought.LIMIT
+        if (dao.doubleFind(key) == 0) return@claim Bought.BUSY
         spend("key", now)
         Bought.OK
     }
@@ -1331,19 +1498,20 @@ class Explorer(
     }
 
     /** Sets out on an expedition of [tier] from where the walker stands; its camps then move onto paths if they can. */
-    suspend fun buyExpedition(tier: Int): Bought = withContext(worker) {
-        if (settings.now().expedition != null) return@withContext Bought.BUSY
-        val fix = _live.value.fix?.takeIf { it.time > 0 } ?: return@withContext Bought.NO_FIX
+    suspend fun buyExpedition(tier: Int): Bought = play(Bought.BUSY) {
+        if (settings.now().expedition != null) return@play Bought.BUSY
+        val fix = gameFix?.takeIf { it.time > 0 } ?: return@play Bought.NO_FIX
         val now = System.currentTimeMillis()
         val x = Expeditions.plan(now, tier, fix.lat, fix.lon, today()) { a, b -> fog.exploredAround(a, b, 300.0) }
-        if (!buy("expedition:$tier", Expeditions.tiers[tier].price)) return@withContext Bought.NO_GOLD
+        if (!buy("expedition:$tier", Expeditions.tiers[tier].price)) return@play Bought.NO_GOLD
         settings.update { it.copy(expedition = x) }
+        val ticket = mode.window
         scope.launch {
             val ways = Paths.near(x.camps, 300) ?: return@launch
             val snapped = x.camps.map { (la, lo) -> Paths.snap(la, lo, ways, 300.0) ?: (la to lo) }
             settings.update { s ->
                 val cur = s.expedition
-                if (cur?.started != x.started) s
+                if (!mode.active(ticket) || cur?.started != x.started) s
                 else s.copy(expedition = cur.copy(camps = snapped.mapIndexed { i, p -> if (i < cur.reached) cur.camps[i] else p }))
             }
         }
@@ -1384,8 +1552,7 @@ class Explorer(
     }
 
     /** Takes the gifts of the feast's lights lit and not yet taken (see [app.fogwalk.domain.Holiday]); returns how many. */
-    suspend fun claimLights(): Int = withContext(worker) {
-        ready.await()
+    suspend fun claimLights(): Int = claim {
         val dao = db.dao()
         val h = app.fogwalk.domain.Holiday
         val taken = h.taken(dao.ledger())
@@ -1403,14 +1570,13 @@ class Explorer(
      * The New Year's Eve gift, once the eve's walk was long enough: gold and experience, the garland trail and the
      * fireworks burst, put on at once, and a legendary relic shown like a chest's, bursting in fireworks.
      */
-    suspend fun claimNight(): Boolean = withContext(worker) {
-        ready.await()
+    suspend fun claimNight(): Boolean = claim {
         val dao = db.dao()
         val h = app.fogwalk.domain.Holiday
-        if (!h.nightReady(dao.days(), dao.ledger(), today())) return@withContext false
+        if (!h.nightReady(dao.days(), dao.ledger(), today())) return@claim false
         val now = System.currentTimeMillis()
         // The ledger row only marks the night as taken: the gold and XP ride on the relic's find, so its chest shows them.
-        if (dao.grant(Entry(h.NIGHT_REF, now, 0, 0)) == -1L) return@withContext false
+        if (dao.grant(Entry(h.NIGHT_REF, now, 0, 0)) == -1L) return@claim false
         settings.update {
             it.copy(
                 owned = it.owned + h.GARLAND + h.FIREWORKS,

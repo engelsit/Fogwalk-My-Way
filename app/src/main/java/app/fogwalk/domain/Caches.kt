@@ -106,9 +106,9 @@ object Caches {
         // Mostly a relic of the cache's own quality, sometimes one step lower.
         val tier = if (cache.rarity.ordinal > 0 && rnd.nextDouble() < 0.3) cache.rarity.ordinal - 1 else cache.rarity.ordinal
         val pool = Relics.pool(Rarity.entries[tier], open)
-        var relic = pool[rnd.nextInt(pool.size)]
+        var relic = Relics.draw(pool, rnd)
         // One second chance at something new keeps the collection moving.
-        if (relic.id in owned) relic = pool[rnd.nextInt(pool.size)]
+        if (relic.id in owned) relic = Relics.draw(pool, rnd)
         val duplicate = relic.id in owned
         return Loot(coins + if (duplicate) Relics.dupeCoins(relic) else 0, cache.rarity.xp, relic, duplicate, item)
     }

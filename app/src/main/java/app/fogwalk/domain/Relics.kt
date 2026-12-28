@@ -15,7 +15,8 @@ object Relics {
     val seasonal = listOf("winter", "spring", "summer", "autumn")
     /** The months' sets, January first. */
     val monthly = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-    val sets = core + seasonal + monthly
+    const val MAGIC = "magic"
+    val sets = core + seasonal + monthly + MAGIC
 
     private val setRarity = mapOf(
         "wayfarer" to Rarity.COMMON,
@@ -37,6 +38,7 @@ object Relics {
         "myths" to listOf("dragon_scale", "phoenix_feather", "mermaid_comb", "griffin_claw", "unicorn_hair", "kraken_ink"),
         "mist" to listOf("mist_vial", "fog_horn", "mist_moth", "mist_veil", "footprint_stone", "mist_heart"),
         "stars" to listOf("comet_tail", "star_seed", "sun_coin", "moon_key", "aurora_ribbon", "void_pearl"),
+        MAGIC to listOf("nstkoshka", "angelgoroda", "engelsitus", "sergino"),
         "winter" to listOf("frost_bell", "icicle_wand", "yule_candle", "sleigh_bell", "frost_rose", "winter_crown"),
         "spring" to listOf("first_bud", "nest_egg", "rain_flute", "thaw_stone", "cuckoo_clock", "dryad_seed"),
         "summer" to listOf("sunhat", "firefly_jar", "shell_horn", "honey_jar", "midsummer_fern", "solstice_mirror"),
@@ -59,7 +61,7 @@ object Relics {
     private val seasonalRarity = listOf(Rarity.COMMON, Rarity.COMMON, Rarity.RARE, Rarity.RARE, Rarity.EPIC, Rarity.LEGENDARY)
 
     val all: List<Relic> = sets.flatMap { s ->
-        ids.getValue(s).mapIndexed { i, id -> Relic(id, s, setRarity[s] ?: seasonalRarity[i]) }
+        ids.getValue(s).mapIndexed { i, id -> Relic(id, s, if (s == MAGIC) Rarity.entries[i] else setRarity[s] ?: seasonalRarity[i]) }
     }
 
     fun byId(id: String): Relic? = all.firstOrNull { it.id == id }
@@ -89,6 +91,19 @@ object Relics {
     fun pool(rarity: Rarity, open: Set<String>): List<Relic> =
         all.filter { it.rarity == rarity && (!isTimed(it.set) || it.set in open) }
             .flatMap { if (isMonthly(it.set)) List(MONTH_WEIGHT) { _ -> it } else listOf(it) }
+
+    // A month item is present three times. Each slot gets ten tickets,
+    // except the single magical item in this tier, which gets 33.
+    fun tickets(r: Relic) = if (r.set == MAGIC) 33 else 10
+
+    fun draw(pool: List<Relic>, random: kotlin.random.Random): Relic {
+        var ticket = random.nextInt(pool.sumOf { tickets(it) })
+        for (r in pool) {
+            ticket -= tickets(r)
+            if (ticket < 0) return r
+        }
+        error("Empty relic pool")
+    }
 
     /** Sparks paid for a relic already in the collection. */
     fun dupeCoins(r: Relic): Int = 10 + r.rarity.ordinal * 25

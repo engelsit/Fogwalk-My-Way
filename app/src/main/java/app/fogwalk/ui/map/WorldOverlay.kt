@@ -62,6 +62,7 @@ class RaceView(
 /** What the overlay needs from the app; swapped as a whole when anything changes. */
 class Scene(
     val fix: Fix?,
+    val allowApproximate: Boolean,
     val trail: List<Pair<Double, Double>>,
     val shrines: List<Shrine>,
     /** The shrine reached today, or the one set out for. */
@@ -749,7 +750,7 @@ class WorldOverlay(
             if (cache.key in s.opened) continue
             val revealed = Grid.cell(cache.lat, cache.lon) in fog
             val told = cache.key == s.rumor || cache.key == s.compass
-            val near = me != null && me.accuracy < 200 && Grid.distance(me.lat, me.lon, cache.lat, cache.lon) <= s.senseM
+            val near = me != null && (s.allowApproximate || me.accuracy < 200) && Grid.distance(me.lat, me.lon, cache.lat, cache.lon) <= s.senseM
             if (!revealed && !s.radar && !near && !told) continue
             val x = sx(cache.lon)
             val y = sy(cache.lat)

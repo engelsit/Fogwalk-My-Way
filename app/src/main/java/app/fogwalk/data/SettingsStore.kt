@@ -63,6 +63,8 @@ data class Settings(
     val lastLon: Double = 0.0,
     /** True while a background walk (the foreground service) should be running. */
     val walking: Boolean = false,
+    val walkOnly: Boolean = true,
+    val allowApproximate: Boolean = false,
     val seenBadges: Set<String> = emptySet(),
     val levelSeen: Int = 1,
     /** This week's oath, if one was sworn. */
@@ -141,6 +143,8 @@ class SettingsStore(context: Context) {
         lastLat = this[LAST_LAT] ?: 0.0,
         lastLon = this[LAST_LON] ?: 0.0,
         walking = this[WALKING] ?: false,
+        walkOnly = this[WALK_ONLY] ?: true,
+        allowApproximate = this[ALLOW_APPROXIMATE] ?: false,
         seenBadges = this[SEEN_BADGES] ?: emptySet(),
         levelSeen = this[LEVEL_SEEN] ?: 1,
         oath = this[OATH]?.let { app.fogwalk.domain.Oath.decode(it) },
@@ -195,6 +199,8 @@ class SettingsStore(context: Context) {
             it[LAST_LAT] = s.lastLat
             it[LAST_LON] = s.lastLon
             it[WALKING] = s.walking
+            it[WALK_ONLY] = s.walkOnly
+            it[ALLOW_APPROXIMATE] = s.allowApproximate
             it[SEEN_BADGES] = s.seenBadges
             it[LEVEL_SEEN] = s.levelSeen
             it[OATH] = s.oath?.encode().orEmpty()
@@ -246,6 +252,8 @@ class SettingsStore(context: Context) {
         val LAST_LAT = doublePreferencesKey("last_lat")
         val LAST_LON = doublePreferencesKey("last_lon")
         val WALKING = booleanPreferencesKey("walking")
+        val WALK_ONLY = booleanPreferencesKey("walk_only")
+        val ALLOW_APPROXIMATE = booleanPreferencesKey("allow_approximate")
         val SEEN_BADGES = stringSetPreferencesKey("seen_badges")
         val LEVEL_SEEN = intPreferencesKey("level_seen")
         val OATH = stringPreferencesKey("oath")

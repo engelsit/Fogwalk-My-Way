@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Fogwalk</string>
+    <string name="app_name" translatable="false">Fogwalk Walk Mode</string>
 
     <string name="tab_map">Map</string>
     <string name="tab_quests">Quests</string>
@@ -208,7 +208,10 @@
     <string name="stop_walk">Stop</string>
     <string name="walking_now">On the road</string>
     <string name="walking_wait">Waiting for your first steps…</string>
-    <string name="weak_gps">Weak GPS signal (±%1$s): the mist won\'t part and this stretch won\'t count. Step out into the open, away from tall walls.</string>
+    <string name="approximate_play">Play without GPS at low accuracy</string>
+    <string name="approximate_help">Allow imprecise GPS, Wi-Fi and mobile network locations. Position errors may reveal places and open chests you did not visit.</string>
+    <string name="weak_gps">Weak GPS (±%1$s). Mist and chests stay closed.</string>
+    <string name="approximate_active">Accuracy ±%1$s. Locations and distances may be wrong.</string>
     <string name="too_fast">Too fast, traveller. The mist only parts for those on foot or on a bike.</string>
     <string name="need_location_title">The atlas needs to know where you stand</string>
     <string name="need_location_text">The mist parts wherever you walk. Your path never leaves this phone.</string>
@@ -368,6 +371,10 @@
     <string name="set_units">Units</string>
     <string name="units_metric">Kilometres</string>
     <string name="units_imperial">Miles</string>
+    <string name="walk_only">Only count progress during walks</string>
+    <string name="walk_only_text">Tap “Set out” to start tracking movement. You can collect earned rewards at any time.</string>
+    <string name="walk_only_health">Only steps during walks are counted</string>
+    <string name="walk_required">Tap “Set out” on the map first</string>
     <string name="set_feel">Steps and feel</string>
     <string name="set_haptics">Vibration</string>
     <string name="set_haptics_text">At a chest and a shrine</string>

@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) handle(intent)
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = null)
+            val mode by container.mode.state.collectAsStateWithLifecycle()
             val dark = isDark((settings ?: Settings()).theme)
             LaunchedEffect(dark) {
                 val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -39,12 +40,12 @@ class MainActivity : AppCompatActivity() {
             }
             FogwalkTheme(dark) {
                 // Wait for settings so the theme doesn't flash light-then-dark.
-                if (settings != null) FogwalkRoot(openRoute = openRoute, settings = settings!!)
+                if (settings != null) FogwalkRoot(openRoute = openRoute, settings = settings!!.copy(walkOnly = mode.only, walking = mode.walking, allowApproximate = mode.window.allowApproximate))
             }
         }
-        // A walk the system cut short (task killer, reboot) picks up again when the app is opened.
-        container.scope.launch {
-            if (container.settings.now().walking && container.feed.permitted()) runOnUiThread { ExploreService.start(this@MainActivity) }
+        container.scope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            container.initialized.await()
+            if (!isDestroyed && !isFinishing && container.takeResume()) ExploreService.start(this@MainActivity)
         }
     }
 

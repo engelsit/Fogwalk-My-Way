@@ -73,6 +73,8 @@ fun RelicsScreen(data: GameData, onBack: () -> Unit) {
                 SetCard(set, data) { shown = it }
                 Spacer(Modifier.height(14.dp))
             }
+            SetCard(Relics.MAGIC, data) { shown = it }
+            Spacer(Modifier.height(14.dp))
             SectionTitle(stringResource(R.string.seasonal_sets))
             Text(stringResource(R.string.seasonal_intro), style = UType.Muted, modifier = Modifier.padding(horizontal = 4.dp))
             Spacer(Modifier.height(10.dp))
@@ -143,7 +145,7 @@ private fun SetCard(set: String, data: GameData, onRelic: (Relic) -> Unit) {
             Text("$have/${relics.size}", style = UType.Strong.copy(color = if (complete) color else U.c.muted))
         }
         Spacer(Modifier.height(12.dp))
-        relics.chunked(3).forEach { row ->
+        relics.chunked(if (set == Relics.MAGIC) 2 else 3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { r -> RelicTile(r, data, Modifier.weight(1f)) { onRelic(r) } }
             }
@@ -217,7 +219,7 @@ internal fun RelicsSummary(data: GameData, onOpen: () -> Unit) {
     val c = content()
     val complete = Relics.completeSets(data.relics)
     // The all-year sets, the one in season now and the month's.
-    val shown = Relics.core + data.season + Months.of(data.today)
+    val shown = Relics.core + Relics.MAGIC + data.season + Months.of(data.today)
     UCard(onClick = onOpen) {
         shown.forEach { set ->
             val relics = Relics.inSet(set)

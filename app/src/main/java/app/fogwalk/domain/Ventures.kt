@@ -16,7 +16,7 @@ fun pickRelic(rarity: Rarity, owned: Set<String>, seed: Long, open: Set<String>)
     val pool = Relics.pool(rarity, open)
     val missing = pool.filter { it.id !in owned }
     val rnd = Random(seed)
-    return if (missing.isNotEmpty()) missing[rnd.nextInt(missing.size)] to false else pool[rnd.nextInt(pool.size)] to true
+    return if (missing.isNotEmpty()) Relics.draw(missing, rnd) to false else Relics.draw(pool, rnd) to true
 }
 
 enum class OathGoal { METERS, CELLS, CHESTS, SHRINES }
