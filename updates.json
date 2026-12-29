@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
   "packageName": "app.fogwalk.walkmode",
-  "versionCode": 1038,
-  "versionName": "1.18.0-myway.9",
-  "filename": "Fogwalk-1.18.0-myway.9.apk",
+  "versionCode": 1039,
+  "versionName": "1.18.0-myway.10",
+  "filename": "Fogwalk-1.18.0-myway.10.apk",
   "sizeBytes": 28095369,
-  "sha256": "4374d2ffd8116eda085dd573302f2820972db6f62f4b134e93a1b90a4e5fa1c5",
+  "sha256": "09497ce60dce74d1974468d0daff0bd9cb31d8b61232ea03261f53ca0598baef",
   "changes": [
-    "Настройки → Обновления My Way: проверка версии на GitHub, размер APK и список изменений.",
-    "Загрузка с индикатором, проверкой SHA-256, пакета, версии и подписи; установка поверх текущей игры.",
-    "Сохранена экспериментальная анимация совы из myway.8."
+    "Сова плавно перемещается к новым координатам GPS или Wi-Fi, даже при скачках местоположения.",
+    "Близкие точки — быстрее, дальние — максимум за 3 секунды; поворот в восемь направлений и смена кадров каждые 230 мс.",
+    "При новой точке меняется направление без скачка. Расстояние, открытие карты и награды не изменены."
   ],
   "parts": [
     {
-      "filename": "Fogwalk-1.18.0-myway.9.apk.part001",
+      "filename": "Fogwalk-1.18.0-myway.10.apk.part001",
       "sizeBytes": 6291456
     },
     {
-      "filename": "Fogwalk-1.18.0-myway.9.apk.part002",
+      "filename": "Fogwalk-1.18.0-myway.10.apk.part002",
       "sizeBytes": 6291456
     },
     {
-      "filename": "Fogwalk-1.18.0-myway.9.apk.part003",
+      "filename": "Fogwalk-1.18.0-myway.10.apk.part003",
       "sizeBytes": 6291456
     },
     {
-      "filename": "Fogwalk-1.18.0-myway.9.apk.part004",
+      "filename": "Fogwalk-1.18.0-myway.10.apk.part004",
       "sizeBytes": 6291456
     },
     {
-      "filename": "Fogwalk-1.18.0-myway.9.apk.part005",
+      "filename": "Fogwalk-1.18.0-myway.10.apk.part005",
       "sizeBytes": 2929545
     }
   ]

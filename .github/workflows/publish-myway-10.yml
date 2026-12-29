@@ -1,10 +1,10 @@
-name: Publish signed My Way 1.18.0-myway.9 APK
+name: Publish signed My Way 1.18.0-myway.10 APK
 on:
   push:
     branches: [my-way-updates]
     paths:
       - 'updates.json'
-      - '.github/workflows/publish-myway-9.yml'
+      - '.github/workflows/publish-myway-10.yml'
 permissions:
   contents: write
 jobs:
@@ -17,9 +17,9 @@ jobs:
           python3 - <<'PY'
           import hashlib, json, pathlib
           d = json.loads(pathlib.Path('updates.json').read_text())
-          assert d['versionCode'] == 1038
-          assert d['filename'] == 'Fogwalk-1.18.0-myway.9.apk'
-          assert d['sha256'] == '4374d2ffd8116eda085dd573302f2820972db6f62f4b134e93a1b90a4e5fa1c5'
+          assert d['versionCode'] == 1039
+          assert d['filename'] == 'Fogwalk-1.18.0-myway.10.apk'
+          assert d['sha256'] == '09497ce60dce74d1974468d0daff0bd9cb31d8b61232ea03261f53ca0598baef'
           parts = [pathlib.Path(d['filename'] + '.part%03d' % i) for i in range(1,6)]
           combined = b''.join(p.read_bytes() for p in parts)
           assert len(combined) == 28095369
@@ -32,4 +32,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create myway-v1.18.0-myway.9 Fogwalk-1.18.0-myway.9.apk Fogwalk-1.18.0-myway.9.apk.sha256 --target "$GITHUB_SHA" --title "Fogwalk: My Way 1.18.0-myway.9" --notes-file release-notes.md
+          gh release create myway-v1.18.0-myway.10 Fogwalk-1.18.0-myway.10.apk Fogwalk-1.18.0-myway.10.apk.sha256 --target "$GITHUB_SHA" --title "Fogwalk: My Way 1.18.0-myway.10" --notes-file release-notes.md
