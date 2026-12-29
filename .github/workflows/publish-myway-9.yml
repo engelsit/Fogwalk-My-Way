@@ -1,0 +1,35 @@
+name: Publish signed My Way 1.18.0-myway.9 APK
+on:
+  push:
+    branches: [my-way-updates]
+    paths:
+      - 'updates.json'
+      - '.github/workflows/publish-myway-9.yml'
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and reconstruct the signed release APK
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          d = json.loads(pathlib.Path('updates.json').read_text())
+          assert d['versionCode'] == 1038
+          assert d['filename'] == 'Fogwalk-1.18.0-myway.9.apk'
+          assert d['sha256'] == '4374d2ffd8116eda085dd573302f2820972db6f62f4b134e93a1b90a4e5fa1c5'
+          parts = [pathlib.Path(d['filename'] + '.part%03d' % i) for i in range(1,6)]
+          combined = b''.join(p.read_bytes() for p in parts)
+          assert len(combined) == 28095369
+          assert hashlib.sha256(combined).hexdigest() == d['sha256']
+          pathlib.Path(d['filename']).write_bytes(combined)
+          pathlib.Path(d['filename'] + '.sha256').write_text(d['sha256'] + '  ' + d['filename'] + '\n')
+          pathlib.Path('release-notes.md').write_text('\n'.join('- '+c for c in d['changes'])+'\n')
+          PY
+      - name: Publish the verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create myway-v1.18.0-myway.9 Fogwalk-1.18.0-myway.9.apk Fogwalk-1.18.0-myway.9.apk.sha256 --target "$GITHUB_SHA" --title "Fogwalk: My Way 1.18.0-myway.9" --notes-file release-notes.md

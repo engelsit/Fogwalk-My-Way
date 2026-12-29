@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "packageName": "app.fogwalk.walkmode",
+  "versionCode": 1038,
+  "versionName": "1.18.0-myway.9",
+  "filename": "Fogwalk-1.18.0-myway.9.apk",
+  "sizeBytes": 28095369,
+  "sha256": "4374d2ffd8116eda085dd573302f2820972db6f62f4b134e93a1b90a4e5fa1c5",
+  "changes": [
+    "Настройки → Обновления My Way: проверка версии на GitHub, размер APK и список изменений.",
+    "Загрузка с индикатором, проверкой SHA-256, пакета, версии и подписи; установка поверх текущей игры.",
+    "Сохранена экспериментальная анимация совы из myway.8."
+  ],
+  "parts": [
+    {
+      "filename": "Fogwalk-1.18.0-myway.9.apk.part001",
+      "sizeBytes": 6291456
+    },
+    {
+      "filename": "Fogwalk-1.18.0-myway.9.apk.part002",
+      "sizeBytes": 6291456
+    },
+    {
+      "filename": "Fogwalk-1.18.0-myway.9.apk.part003",
+      "sizeBytes": 6291456
+    },
+    {
+      "filename": "Fogwalk-1.18.0-myway.9.apk.part004",
+      "sizeBytes": 6291456
+    },
+    {
+      "filename": "Fogwalk-1.18.0-myway.9.apk.part005",
+      "sizeBytes": 2929545
+    }
+  ]
+}
