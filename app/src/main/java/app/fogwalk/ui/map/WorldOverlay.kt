@@ -135,6 +135,7 @@ class WorldOverlay(
 ) : Overlay() {
     /** How far the map is turned, so figures can stand upright on it. */
     private var turn = 0f
+    private val owlMotion = OwlMotion()
     private val spritePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val spriteDst = RectF()
     @Volatile
@@ -963,6 +964,18 @@ class WorldOverlay(
             c.restore()
             // Heading left on the screen, it turns to face left.
             val heading = ((f.bearing ?: 90f) + turn + 360f) % 360f
+            if (s.companion == "owl") {
+                val pose = owlMotion.pose(
+                    OwlMotion.Sample(f.lat, f.lon, f.accuracy, f.time, f.elapsedNanos,
+                        f.bearing, f.speed, f.gps, f.cached),
+                    android.os.SystemClock.elapsedRealtime(), turn
+                )
+                val frame = sprite("owl_motion_${pose.row}_${pose.frame}")
+                if (frame != null) {
+                    drawSprite(c, frame, x, y, tall, flip = pose.mirror, centred = true)
+                    return
+                }
+            }
             drawSprite(c, pal, x, y, tall, flip = heading > 180f, centred = true)
             return
         }

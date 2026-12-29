@@ -10,7 +10,19 @@ class Sprites(private val context: Context) {
     private val cache = HashMap<String, Bitmap?>()
 
     operator fun get(name: String): Bitmap? = synchronized(cache) {
-        cache.getOrPut(name) { ids[name]?.let { BitmapFactory.decodeResource(context.resources, it) } }
+        cache.getOrPut(name) {
+            if (name.startsWith("owl_motion_")) {
+                val tokens = name.removePrefix("owl_motion_").split('_')
+                val row = tokens.getOrNull(0)?.toIntOrNull()
+                val frame = tokens.getOrNull(1)?.toIntOrNull()
+                if (row == null || frame == null || row !in 0..4 || frame !in 0..2) null
+                else get("companion_owl_atlas")?.let { atlas ->
+                    val w = atlas.width / 3
+                    val h = atlas.height / 5
+                    Bitmap.createBitmap(atlas, frame * w, row * h, w, h)
+                }
+            } else ids[name]?.let { BitmapFactory.decodeResource(context.resources, it) }
+        }
     }
 
     companion object {
@@ -23,6 +35,7 @@ class Sprites(private val context: Context) {
             "companion_cat" to R.drawable.companion_cat,
             "companion_fox" to R.drawable.companion_fox,
             "companion_owl" to R.drawable.companion_owl,
+            "companion_owl_atlas" to R.drawable.companion_owl_atlas,
             "companion_elder" to R.drawable.companion_elder,
             "companion_granny" to R.drawable.companion_granny,
             "monument_1" to R.drawable.monument_1,
