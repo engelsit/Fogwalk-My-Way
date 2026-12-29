@@ -22,8 +22,8 @@ android {
         applicationId = "app.fogwalk.walkmode"
         minSdk = 26
         targetSdk = 36
-        versionCode = (System.getenv("VERSION_CODE") ?: "1036").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.18.0-walk.7"
+        versionCode = (System.getenv("VERSION_CODE") ?: "1037").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "1.18.0-myway.8"
         buildConfigField("boolean", "DEMO", demo.toString())
         if (demo) applicationIdSuffix = ".demo"
     }

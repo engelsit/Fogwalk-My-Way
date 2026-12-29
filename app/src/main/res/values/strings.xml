@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Fogwalk Walk Mode</string>
+    <string name="app_name" translatable="false">Fogwalk: My Way</string>
 
     <string name="tab_map">Map</string>
     <string name="tab_quests">Quests</string>
