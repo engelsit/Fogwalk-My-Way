@@ -6,11 +6,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OwlMotionTest {
-    private fun sample(now: Long, speed: Float? = null, bearing: Float? = null,
-                       lat: Double = 52.0, lon: Double = 45.0, gps: Boolean = true,
-                       cached: Boolean = false, accuracy: Float = 5f) =
-        OwlMotion.Sample(lat, lon, accuracy, now, now * 1_000_000, bearing, speed, gps, cached)
-
     @Test fun eightDirectionsMirrorThree() {
         val rows = listOf(0,1,2,3,4,3,2,1)
         for (i in 0..7) {
@@ -21,40 +16,71 @@ class OwlMotionTest {
         assertEquals(1, OwlMotion.direction(22.5f, 0).row)
         assertTrue(OwlMotion.direction(-90f, 0).mirror)
     }
-
-    @Test fun walkingFramesStopAndExpire() {
+    @Test fun firstFixDoesNotAnimateFromOrigin() {
         val m = OwlMotion()
-        val f = sample(1000, 1.2f, 0f)
-        assertEquals(1, m.pose(f, 1000, 0f).frame)
-        assertEquals(2, m.pose(f, 1230, 0f).frame)
-        assertEquals(1, m.pose(f, 1460, 0f).frame)
-        val rotated = m.pose(f, 1500, 90f)
-        assertEquals(2, rotated.row); assertFalse(rotated.mirror)
-        val stopped = sample(2000, 0f, 270f)
-        assertEquals(OwlMotion.Pose(0, 0, false), m.pose(stopped, 2000, 0f))
-        val restarting = sample(3000, 0.8f, 180f)
-        assertEquals(1, m.pose(restarting, 3000, 0f).frame)
-        assertEquals(0, m.pose(restarting, 8001, 0f).frame)
+        val f = m.frame(52.0,45.0,1000,0f)
+        assertEquals(52.0,f.lat,0.0); assertEquals(45.0,f.lon,0.0)
+        assertFalse(f.moving); assertEquals(0,f.pose.frame)
     }
-
-    @Test fun cachedNetworkInaccurateOrVehicleAreIdle() {
-        for (f in listOf(sample(1000, 1f, 90f, cached=true),
-            sample(1000, 1f, 90f, gps=false),
-            sample(1000, 1f, 90f, accuracy=50f),
-            sample(1000, 13f, 90f))) {
-            assertEquals(0, OwlMotion().pose(f, 1000, 0f).frame)
-        }
-        assertEquals(0, OwlMotion().pose(sample(1000, 1f, 90f), 6001, 0f).frame)
-    }
-
-    @Test fun missingSpeedUsesMovementBeyondNoise() {
+    @Test fun evenLongWifiJumpArrivesInThreeSecondsAndStops() {
         val m = OwlMotion()
-        val f = sample(1000)
-        assertEquals(0, m.pose(f, 1000, 0f).frame)
-        val jitter = Grid.offset(f.lat, f.lon, 1.0, 90.0)
-        assertEquals(0, m.pose(sample(2000, lat=jitter.first, lon=jitter.second), 2000, 0f).frame)
-        val moved = Grid.offset(jitter.first, jitter.second, 5.0, 270.0)
-        val p = m.pose(sample(5000, lat=moved.first, lon=moved.second), 5000, 0f)
-        assertTrue(p.mirror); assertEquals(2, p.row); assertEquals(1, p.frame)
+        m.frame(0.0,0.0,1000,0f)
+        val start = m.frame(0.0,150.0,2000,0f)
+        assertEquals(0.0,start.lon,0.0); assertTrue(start.moving); assertEquals(2,start.pose.row)
+        val halfway = m.frame(0.0,150.0,3500,0f)
+        assertEquals(75.0,halfway.lon,1e-8)
+        val end = m.frame(0.0,150.0,5000,0f)
+        assertEquals(150.0,end.lon,0.0); assertFalse(end.moving)
+        assertEquals(OwlMotion.Pose(2,0,false),end.pose)
+    }
+    @Test fun retargetMidFlightWithoutTeleporting() {
+        val m = OwlMotion()
+        m.frame(0.0,0.0,0,0f)
+        m.frame(0.0,90.0,500,0f)
+        val current=m.frame(0.0,90.0,2000,0f)
+        val redirected=m.frame(0.0,-50.0,2000,0f)
+        assertEquals(current.lon,redirected.lon,0.0)
+        assertEquals(2,redirected.pose.row); assertTrue(redirected.pose.mirror)
+        assertEquals(-50.0,m.frame(0.0,-50.0,5000,0f).lon,0.0)
+    }
+    @Test fun identicalFixesNeverRestartAnimation() {
+        val m=OwlMotion()
+        m.frame(0.0,0.0,0,0f)
+        m.frame(0.0,10.0,100,0f)
+        for (t in 200L..3200L step 100) m.frame(0.0,10.0,t,0f)
+        val f=m.frame(0.0,10.0,3200,0f)
+        assertEquals(10.0,f.lon,0.0); assertFalse(f.moving)
+    }
+    @Test fun framesSwapAndMapRotationChangesDirection() {
+        val m=OwlMotion()
+        m.frame(0.0,0.0,1000,0f)
+        assertEquals(1,m.frame(0.0,90.0,2000,0f).pose.frame)
+        assertEquals(2,m.frame(0.0,90.0,2230,0f).pose.frame)
+        val f=m.frame(0.0,90.0,2460,90f)
+        assertEquals(1,f.pose.frame); assertEquals(4,f.pose.row)
+    }
+    @Test fun shortMovementDoesNotLagThreeSeconds() {
+        val m=OwlMotion()
+        m.frame(0.0,0.0,1000,0f)
+        val next=Grid.offset(0.0,0.0,1.0,90.0)
+        m.frame(next.first,next.second,2000,0f)
+        assertFalse(m.frame(next.first,next.second,2501,0f).moving)
+    }
+    @Test fun crossesDateLineTheShortWay() {
+        val m=OwlMotion()
+        m.frame(0.0,179.0,0,0f)
+        m.frame(0.0,-179.0,1000,0f)
+        val middle=m.frame(0.0,-179.0,2500,0f)
+        assertEquals(180.0,kotlin.math.abs(middle.lon),1e-8)
+        assertEquals(2,middle.pose.row); assertFalse(middle.pose.mirror)
+        assertEquals(-179.0,m.frame(0.0,-179.0,4000,0f).lon,0.0)
+    }
+    @Test fun badCoordinatesDoNotChangeTargetAndResetStartsIdle() {
+        val m=OwlMotion()
+        m.frame(0.0,0.0,1000,0f)
+        m.frame(0.0,90.0,2000,0f)
+        assertEquals(90.0,m.frame(Double.NaN,100.0,5000,0f).lon,0.0)
+        m.reset()
+        assertFalse(m.frame(45.0,50.0,6000,0f).moving)
     }
 }

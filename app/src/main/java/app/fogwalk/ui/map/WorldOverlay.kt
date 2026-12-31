@@ -135,7 +135,10 @@ class WorldOverlay(
 ) : Overlay() {
     /** How far the map is turned, so figures can stand upright on it. */
     private var turn = 0f
-    private val owlMotion = OwlMotion()
+    private val companionMotion = OwlMotion()
+    // Shared by the map camera (only while following) and the rendering pass.
+    internal fun companionFrame(fix: Fix, now: Long) =
+        companionMotion.frame(fix.lat, fix.lon, now, turn)
     private val spritePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val spriteDst = RectF()
     @Volatile
@@ -929,6 +932,7 @@ class WorldOverlay(
 
     private fun drawWalker(c: Canvas, s: Scene) {
         val f = s.fix ?: return
+        if (!Sprites.animated(s.companion)) companionMotion.reset()
         if (f.time == 0L) return
         val x = sx(f.lon)
         val y = sy(f.lat)
@@ -956,27 +960,27 @@ class WorldOverlay(
         val pal = s.companion.takeIf { it != app.fogwalk.domain.Companions.TOKEN }?.let { sprite("companion_$it") }
         if (pal != null) {
             val tall = 50 * d
+            val visual = if (Sprites.animated(s.companion))
+                companionFrame(f, android.os.SystemClock.elapsedRealtime()) else null
+            val vx = visual?.let { sx(it.lon) } ?: x
+            val vy = visual?.let { sy(it.lat) } ?: y
             c.save()
-            c.rotate(-turn, x, y)
+            c.rotate(-turn, vx, vy)
             fill.shader = null
             fill.color = 0x44000000
-            c.drawOval(RectF(x - 11 * d, y + tall / 2 - 3.5f * d, x + 11 * d, y + tall / 2 + 3.5f * d), fill)
+            c.drawOval(RectF(vx - 11 * d, vy + tall / 2 - 3.5f * d, vx + 11 * d, vy + tall / 2 + 3.5f * d), fill)
             c.restore()
             // Heading left on the screen, it turns to face left.
             val heading = ((f.bearing ?: 90f) + turn + 360f) % 360f
-            if (s.companion == "owl") {
-                val pose = owlMotion.pose(
-                    OwlMotion.Sample(f.lat, f.lon, f.accuracy, f.time, f.elapsedNanos,
-                        f.bearing, f.speed, f.gps, f.cached),
-                    android.os.SystemClock.elapsedRealtime(), turn
-                )
-                val frame = sprite("owl_motion_${pose.row}_${pose.frame}")
+            if (visual != null) {
+                val pose = visual.pose
+                val frame = sprite("${s.companion}_motion_${pose.row}_${pose.frame}")
                 if (frame != null) {
-                    drawSprite(c, frame, x, y, tall, flip = pose.mirror, centred = true)
+                    drawSprite(c, frame, vx, vy, tall, flip = pose.mirror, centred = true)
                     return
                 }
             }
-            drawSprite(c, pal, x, y, tall, flip = heading > 180f, centred = true)
+            drawSprite(c, pal, vx, vy, tall, flip = heading > 180f, centred = true)
             return
         }
         // The traveller: a gilt token with an emerald heart.

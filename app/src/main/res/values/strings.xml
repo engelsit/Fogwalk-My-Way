@@ -815,4 +815,19 @@
     <string name="mark_how">Hold a finger on the map to set your own mark</string>
     <string name="weak_gps_short">Weak GPS (±%1$s)</string>
     <string name="weak_gps_title">Weak GPS</string>
+    <string name="update_section">My Way updates</string>
+    <string name="update_installed">Installed: %1$s</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_available">Available: %1$s</string>
+    <string name="update_current">You have the latest version.</string>
+    <string name="update_download">Download</string>
+    <string name="update_install">Install verified APK</string>
+    <string name="update_progress">Downloaded %1$s of %2$s</string>
+    <string name="update_download_title">Download %1$s?</string>
+    <string name="update_download_confirm">Download size: %1$s. The APK will be checked for integrity, package, version and signing certificate before Android offers installation. Your game data is preserved by an in-place update.</string>
+    <string name="update_verified">APK verified. Ready to install.</string>
+    <string name="update_failed">Could not check, download or verify the update. The installed app has not been changed.</string>
+    <string name="update_permission">Allow this app to install updates in Android settings, then tap Install.</string>
+    <string name="update_installer_open">Android installer opened. Confirm the update there.</string>
+    <string name="update_cancelled">Update cancelled.</string>
 </resources>

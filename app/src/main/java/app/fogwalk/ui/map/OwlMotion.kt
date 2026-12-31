@@ -1,63 +1,80 @@
 package app.fogwalk.ui.map
 
 import app.fogwalk.geo.Grid
+import kotlin.math.atan2
 import kotlin.math.floor
-import kotlin.math.max
+import kotlin.math.roundToLong
 
-/** A purely visual companion animation. It does not affect exploration, distance or rewards. */
+/** Visual-only motion between the positions already admitted by the map. */
 internal class OwlMotion {
-    data class Sample(
-        val lat: Double, val lon: Double, val accuracy: Float,
-        val time: Long, val elapsedNanos: Long, val bearing: Float?,
-        val speed: Float?, val gps: Boolean, val cached: Boolean,
-    )
     data class Pose(val row: Int, val frame: Int, val mirror: Boolean)
+    data class Frame(val lat: Double, val lon: Double, val pose: Pose, val moving: Boolean)
+    private data class Point(val lat: Double, val lon: Double)
 
-    private var last: Sample? = null
-    private var lastObserved = 0L
-    private var movingSince = 0L
-    private var moving = false
-    private var bearing = 180f
+    private var origin: Point? = null
+    private var target: Point? = null
+    private var start = 0L
+    private var duration = 0L
+    private var walkingSince = 0L
+    private var heading = 180f
 
-    fun pose(s: Sample, now: Long, mapTurn: Float): Pose {
-        val previous = last
-        val fresh = previous == null || s.time != previous.time || s.elapsedNanos != previous.elapsedNanos
-        if (fresh) {
-            val age = if (s.elapsedNanos > 0L) now - s.elapsedNanos / 1_000_000L else 0L
-            val valid = s.gps && !s.cached && s.time > 0L && s.accuracy.isFinite() &&
-                s.accuracy in 0f..35f && age in 0L..STALE_MS &&
-                s.lat.isFinite() && s.lon.isFinite()
-            val dt = if (previous == null) 0.0
-                else if (s.elapsedNanos > 0L && previous.elapsedNanos > 0L)
-                    (s.elapsedNanos - previous.elapsedNanos) / 1e9
-                else (s.time - previous.time) / 1000.0
-            val leg = if (valid && previous != null && previous.gps && !previous.cached &&
-                previous.accuracy in 0f..35f && dt in 0.25..10.0)
-                Grid.distance(previous.lat, previous.lon, s.lat, s.lon) else 0.0
-            val threshold = max(2.0, ((previous?.accuracy ?: s.accuracy) + s.accuracy) * 0.35)
-            val fromLeg = leg >= threshold && dt > 0.0 && leg / dt in 0.4..5.5
-            val speed = s.speed?.takeIf { it.isFinite() && it >= 0f }
-            val nextMoving = valid && if (speed != null)
-                speed in (if (moving) 0.25f else 0.45f)..5.5f
-            else fromLeg
-            if (nextMoving) {
-                val reported = s.bearing?.takeIf { it.isFinite() }
-                if (reported != null) bearing = reported
-                else if (fromLeg && previous != null)
-                    bearing = Grid.bearing(previous.lat, previous.lon, s.lat, s.lon).toFloat()
-                if (!moving) movingSince = now
+    fun reset() {
+        origin = null
+        target = null
+        duration = 0
+        heading = 180f
+    }
+
+    private fun deltaLon(a: Double, b: Double): Double = ((b - a + 540.0) % 360.0) - 180.0
+
+    private fun position(now: Long): Point {
+        val to = checkNotNull(target)
+        val from = origin ?: return to
+        if (duration <= 0 || now - start >= duration) return to
+        val t = ((now - start).coerceAtLeast(0L).toDouble() / duration).coerceIn(0.0, 1.0)
+        if (t == 0.0) return from
+        // The map is in Web Mercator; interpolate its projected latitude and
+        // choose the shorter longitudinal path at the date line.
+        val y = Grid.my(from.lat) + (Grid.my(to.lat) - Grid.my(from.lat)) * t
+        val lon = (from.lon + deltaLon(from.lon, to.lon) * t + 540.0) % 360.0 - 180.0
+        return Point(Grid.lat(y), lon)
+    }
+
+    fun frame(lat: Double, lon: Double, now: Long, mapTurn: Float): Frame {
+        if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+            val next = Point(lat, lon)
+            if (target == null) {
+                origin = next
+                target = next
+            } else if (next != target) {
+                val wasMoving = duration > 0 && now - start < duration
+                val here = position(now)
+                origin = here
+                target = next
+                start = now
+                val dx = deltaLon(here.lon, next.lon) / 360.0
+                val dy = Grid.my(next.lat) - Grid.my(here.lat)
+                // A screen-space compass heading, not a phone orientation
+                // or GPS bearing; agrees with the path being drawn.
+                val dist = Grid.distance(here.lat, here.lon, next.lat, next.lon)
+                duration = if (dist < 0.001) 0 else
+                    (dist * 500).roundToLong().coerceIn(MIN_MS, MAX_MS)
+                if (duration > 0) {
+                    heading = Math.toDegrees(atan2(dx, -dy)).toFloat()
+                    if (!wasMoving) walkingSince = now
+                }
             }
-            moving = nextMoving
-            last = s
-            lastObserved = now
         }
-        if (now - lastObserved > STALE_MS) moving = false
-        val frame = if (moving) 1 + ((now - movingSince).coerceAtLeast(0L) / 230L % 2L).toInt() else 0
-        return direction(bearing + mapTurn, frame)
+        // Invalid inputs must not disturb an existing path.
+        val p = if (target != null) position(now) else Point(0.0, 0.0)
+        val walking = target != null && duration > 0 && now - start < duration
+        val step = if (walking) 1 + ((now - walkingSince).coerceAtLeast(0L) / 230L % 2L).toInt() else 0
+        return Frame(p.lat, p.lon, direction(heading + mapTurn, step), walking)
     }
 
     companion object {
-        const val STALE_MS = 5000L
+        const val MIN_MS = 350L
+        const val MAX_MS = 3000L
 
         /** N, NE, E, SE, S are painted; SW/W/NW reuse their mirrored counterparts. */
         fun direction(heading: Float, frame: Int): Pose {

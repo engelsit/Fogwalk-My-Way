@@ -334,7 +334,7 @@ fun MapTab(data: GameData, go: Go, focus: MutableStateFlow<MapFocus?>) {
     // Follow the walker; the first real fix also zooms in from the world view.
     val fix = live.fix
     var centered by remember { mutableStateOf(kept != null) }
-    LaunchedEffect(fix?.lat, fix?.lon, follow) {
+    LaunchedEffect(fix?.lat, fix?.lon, follow, s.companion) {
         if (fix == null) return@LaunchedEffect
         // Wait for the first layout: before it osmdroid ignores where it is asked to look.
         while (mapView.width == 0) delay(50)
@@ -348,6 +348,16 @@ fun MapTab(data: GameData, go: Go, focus: MutableStateFlow<MapFocus?>) {
             if (mapView.zoomLevelDouble < 12) {
                 mapView.controller.setZoom(17.0)
                 mapView.controller.setCenter(GeoPoint(fix.lat, fix.lon))
+            } else if (Sprites.animated(s.companion) && fix.time > 0L) {
+                mapView.controller.stopAnimation(false)
+                // Follow the visual companion, not its destination, so a location jump
+                // does not leave it running far outside the viewport.
+                do {
+                    val frame = overlay.companionFrame(fix, android.os.SystemClock.elapsedRealtime())
+                    mapView.controller.setCenter(GeoPoint(frame.lat, frame.lon))
+                    if (!frame.moving) break
+                    delay(40)
+                } while (follow)
             } else mapView.controller.animateTo(GeoPoint(fix.lat, fix.lon))
         }
     }

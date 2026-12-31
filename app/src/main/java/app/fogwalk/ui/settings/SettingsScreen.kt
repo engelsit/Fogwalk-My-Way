@@ -247,6 +247,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 Line(Icons.Rounded.RecordVoiceOver, stringResource(R.string.community_title), stringResource(R.string.community_row), onClick = { community = true }) { Chevron() }
             }
 
+            UpdateSection()
+
             // Who we are, in small print at the foot.
             Spacer(Modifier.height(18.dp))
             Text(

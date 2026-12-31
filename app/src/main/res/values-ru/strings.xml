@@ -843,4 +843,19 @@
     <string name="mark_how">Задержите палец на карте, чтобы поставить свою метку</string>
     <string name="weak_gps_short">Слабый GPS (±%1$s)</string>
     <string name="weak_gps_title">Слабый GPS</string>
+    <string name="update_section">Обновления My Way</string>
+    <string name="update_installed">Установлено: %1$s</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_available">Доступно: %1$s</string>
+    <string name="update_current">Установлена последняя версия.</string>
+    <string name="update_download">Скачать</string>
+    <string name="update_install">Установить проверенную APK</string>
+    <string name="update_progress">Скачано %1$s из %2$s</string>
+    <string name="update_download_title">Скачать %1$s?</string>
+    <string name="update_download_confirm">Размер загрузки: %1$s. Перед установкой проверяются целостность APK, пакет, версия и подпись. При обновлении поверх прежней версии данные игры сохраняются.</string>
+    <string name="update_verified">APK проверена. Можно установить.</string>
+    <string name="update_failed">Не удалось найти, скачать или проверить обновление. Установленное приложение не изменено.</string>
+    <string name="update_permission">Разрешите установку обновлений из этого приложения в настройках Android, затем нажмите «Установить».</string>
+    <string name="update_installer_open">Открыто окно установки Android. Подтвердите обновление там.</string>
+    <string name="update_cancelled">Обновление отменено.</string>
 </resources>

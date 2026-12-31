@@ -11,12 +11,13 @@ class Sprites(private val context: Context) {
 
     operator fun get(name: String): Bitmap? = synchronized(cache) {
         cache.getOrPut(name) {
-            if (name.startsWith("owl_motion_")) {
-                val tokens = name.removePrefix("owl_motion_").split('_')
+            val animal = name.substringBefore("_motion_", "")
+            if (animated(animal)) {
+                val tokens = name.substringAfter("_motion_").split('_')
                 val row = tokens.getOrNull(0)?.toIntOrNull()
                 val frame = tokens.getOrNull(1)?.toIntOrNull()
                 if (row == null || frame == null || row !in 0..4 || frame !in 0..2) null
-                else get("companion_owl_atlas")?.let { atlas ->
+                else get("companion_${animal}_atlas")?.let { atlas ->
                     val w = atlas.width / 3
                     val h = atlas.height / 5
                     Bitmap.createBitmap(atlas, frame * w, row * h, w, h)
@@ -26,6 +27,8 @@ class Sprites(private val context: Context) {
     }
 
     companion object {
+        internal fun animated(id: String) = id == "owl" || id == "cat" || id == "fox"
+
         /** The sprite name of a monument of [tier] cut from [stone]; the hewn stone is the first painting. */
         fun monument(stone: String, tier: Int): String = if (stone == "stone") "monument_$tier" else "monument_${stone}_$tier"
 
@@ -35,6 +38,8 @@ class Sprites(private val context: Context) {
             "companion_cat" to R.drawable.companion_cat,
             "companion_fox" to R.drawable.companion_fox,
             "companion_owl" to R.drawable.companion_owl,
+            "companion_cat_atlas" to R.drawable.companion_cat_atlas,
+            "companion_fox_atlas" to R.drawable.companion_fox_atlas,
             "companion_owl_atlas" to R.drawable.companion_owl_atlas,
             "companion_elder" to R.drawable.companion_elder,
             "companion_granny" to R.drawable.companion_granny,
