@@ -1,36 +1,35 @@
 {
   "schemaVersion": 1,
   "packageName": "app.fogwalk.walkmode",
-  "versionCode": 1040,
-  "versionName": "1.18.0-myway.11",
-  "filename": "Fogwalk-1.18.0-myway.11.apk",
-  "sizeBytes": 28959737,
-  "sha256": "4a19b6b0fccc0e49522f1da94b70879bad76af1012bbf4f068d97415121c88a5",
+  "versionCode": 1041,
+  "versionName": "1.18.0-myway.12",
+  "filename": "Fogwalk-1.18.0-myway.12.apk",
+  "sizeBytes": 28906290,
+  "sha256": "0c502a49249587d4944052a5b935bc8ccfce4217c9ec8491d36f20399019dd45",
   "changes": [
-    "Лиса и кот теперь шагают по карте и поворачиваются в восьми направлениях, как сова.",
-    "Камера плавно следует за спутником. При смене спутника движение продолжается без скачка.",
-    "Расчёт расстояния, награды и сохранения не изменились."
+    "При проверке обновлений показываются изменения всех известных выпусков после установленной версии.",
+    "Список изменений прокручивается; установленная и новая версии, кнопки «Обновить» и «Позже» остаются на месте."
   ],
   "parts": [
     {
-      "filename": "Fogwalk-1.18.0-myway.11.apk.part001",
+      "filename": "Fogwalk-1.18.0-myway.12.apk.part001",
       "sizeBytes": 6291456
     },
     {
-      "filename": "Fogwalk-1.18.0-myway.11.apk.part002",
+      "filename": "Fogwalk-1.18.0-myway.12.apk.part002",
       "sizeBytes": 6291456
     },
     {
-      "filename": "Fogwalk-1.18.0-myway.11.apk.part003",
+      "filename": "Fogwalk-1.18.0-myway.12.apk.part003",
       "sizeBytes": 6291456
     },
     {
-      "filename": "Fogwalk-1.18.0-myway.11.apk.part004",
+      "filename": "Fogwalk-1.18.0-myway.12.apk.part004",
       "sizeBytes": 6291456
     },
     {
-      "filename": "Fogwalk-1.18.0-myway.11.apk.part005",
-      "sizeBytes": 3793913
+      "filename": "Fogwalk-1.18.0-myway.12.apk.part005",
+      "sizeBytes": 3740466
     }
   ]
 }

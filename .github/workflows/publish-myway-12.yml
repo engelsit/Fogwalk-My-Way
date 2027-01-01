@@ -1,0 +1,45 @@
+name: Publish signed My Way 1.18.0-myway.12 APK
+on:
+  push:
+    branches: [my-way-updates]
+    paths:
+      - 'updates.json'
+      - '.github/workflows/publish-myway-12.yml'
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and reconstruct the signed release APK
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          d = json.loads(pathlib.Path('updates.json').read_text())
+          assert d['schemaVersion'] == 1
+          assert d['packageName'] == 'app.fogwalk.walkmode'
+          assert d['versionCode'] == 1041
+          assert d['versionName'] == '1.18.0-myway.12'
+          assert d['filename'] == 'Fogwalk-1.18.0-myway.12.apk'
+          assert d['sha256'] == '0c502a49249587d4944052a5b935bc8ccfce4217c9ec8491d36f20399019dd45'
+          assert d['sizeBytes'] == 28906290
+          assert len(d['parts']) == 5
+          combined = bytearray()
+          for i, part in enumerate(d['parts'], 1):
+              assert part['filename'] == d['filename'] + '.part%03d' % i
+              data = pathlib.Path(part['filename']).read_bytes()
+              assert len(data) == part['sizeBytes']
+              combined.extend(data)
+          assert len(combined) == d['sizeBytes']
+          assert hashlib.sha256(combined).hexdigest() == d['sha256']
+          pathlib.Path(d['filename']).write_bytes(combined)
+          pathlib.Path(d['filename'] + '.sha256').write_text(d['sha256'] + '  ' + d['filename'] + '\n')
+          pathlib.Path('release-notes.md').write_text('\n'.join('- '+c for c in d['changes'])+'\n')
+          PY
+      - name: Publish the verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip -0 Fogwalk-1.18.0-myway.12.zip Fogwalk-1.18.0-myway.12.apk
+          gh release create myway-v1.18.0-myway.12 Fogwalk-1.18.0-myway.12.apk Fogwalk-1.18.0-myway.12.apk.sha256 Fogwalk-1.18.0-myway.12.zip --target "$GITHUB_SHA" --title "Fogwalk: My Way 1.18.0-myway.12" --notes-file release-notes.md
